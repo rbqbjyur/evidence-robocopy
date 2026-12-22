@@ -27,6 +27,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where byte counts stay in full and the size in brackets now starts at
   1,024 bytes (before, at a million), and in the live display's copy line,
   each size with its own unit (`1.23 GiB of 4.50 GiB`).
+- Every question has one form: a rule, the question with its default in
+  brackets, what is expected, then `> `. A refused answer is asked again
+  whole, with the reason above the `> `. No answer means anything new.
+- The result line says what the verdict covers: `RESULT: PASS - every file
+  matches the reference record (exit code 0)`; a FAIL names the checks. The
+  block ends with `Finished: <UTC>, after <h>:<mm>:<ss>`, in the log too.
+- A run stopped before the copy or the check reads `RESULT: STOPPED`, with
+  the reason and each check as NOT RUN (before, `RESULT: FAIL` with a "Run
+  aborted" row). The exit code is still 1.
+- With the plain output, and after a stopped run, the window stays open
+  until it is closed or Ctrl+C is pressed (before, any key closed it). There
+  is no wait with redirected input, or from an open Command Prompt. The live
+  display still ends at its own pause.
+- The banner is one line, with no author or licence, and its tip says that a
+  click can pause the window until Esc or Enter. NOT RUN has no colour
+  (before, yellow).
+- `/nonforensic` with both `/source` and `/destination`, one inside the
+  other, stops at once (before, after ten refusals).
+- `timeout.exe` joins the Windows programs used, to tell a console from
+  redirected input. Without it, the run ends at `pause`.
 - README: the advice on opening the CSVs is for any spreadsheet (before, for
   Excel alone): import them as UTF-8, every column as text.
 
@@ -49,6 +69,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   junction, a symbolic link or a mounted volume. Until now they verified its
   target, outside the set, and could pass. A copy from such a set goes on,
   with a warning, and isn't offered the move to the new location instead.
+- Ctrl+C at a question could be taken as Enter: the default source, or the
+  copy where a copy or a move was offered. At a console only Enter counts as
+  Enter; after Ctrl+C and N the question is asked again.
+- The start was slowed by each file beside the script (0.2 to 0.4 s each)
+  when looking for a default source. It stops at the first file that rules
+  one out.
 - The live display's copy bar no longer overflows within a single file of
   over 21 TB.
 

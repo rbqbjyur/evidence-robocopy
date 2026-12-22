@@ -116,7 +116,8 @@ the result block play at real speed.
   | Result     | Exit code | Meaning |
   |------------|-----------|---------|
   | PASS       | 0         | The copy completed, every file in the reference record is in the destination with the same SHA-256, sizes and last-modified times match the source, and every earlier run record matches its seal and the history. |
-  | FAIL       | 1         | The copy failed, a file in the reference record differs, is missing or unreadable, a file in the evidence directory isn't in the reference record, a file's size or last-modified time differs, a run record or the history doesn't check out, the script check failed, the run record couldn't be sealed or written back, or the run could not start. |
+  | FAIL       | 1         | The copy failed, a file in the reference record differs, is missing or unreadable, a file in the evidence directory isn't in the reference record, a file's size or last-modified time differs, a run record or the history doesn't check out, the script check failed, or the run record couldn't be sealed or written back. |
+  | STOPPED    | 1         | The run ended before the copy or the check (a refused path, a question answered with stop, a missing program): the reason, each check as NOT RUN, no run record. |
   | UNVERIFIED | 2         | `/nonforensic` only: copied without failures, verification declined. |
 
   The output is in sections named after the checks. The summary lists every
@@ -300,7 +301,7 @@ Options, in any order with the modes:
                           destination that holds the set: continue; /check
                           and /relocate: go ahead; copy or relocate: copy;
                           the /nonforensic questions: continue, compare)
-  /nopause                no "Press any key" at the end, no art at the start
+  /nopause                no wait at the end, no art at the start
   /redraw <seconds>       the live display's redraw interval, 1 to 60
                           (default 5); no effect with the plain output
   /no-update-check        no request to github.com for the latest release
