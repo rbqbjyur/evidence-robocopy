@@ -40,6 +40,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   until it is closed or Ctrl+C is pressed (before, any key closed it). There
   is no wait with redirected input, or from an open Command Prompt. The live
   display still ends at its own pause.
+- The log's header has a new order: a title line
+  (`evidence-robocopy <version>: <what the run does>`), then start, host, OS,
+  account, mode, script, SHA-256 and log, the other settings, the warnings
+  (before, first), and Source, Destination and Run history, each opened by a
+  rule. The User field is now Account, with `(elevated)` where the
+  run is, and Account SID; the other fields keep their names and values, and
+  the history's User column is unchanged. The log of a stopped run also gives
+  the OS, the mode, the elevation and its own path. The live display's
+  environment follows the same order.
 - The banner is one line, with no author or licence, and its tip says that a
   click can pause the window until Esc or Enter. NOT RUN has no colour
   (before, yellow).

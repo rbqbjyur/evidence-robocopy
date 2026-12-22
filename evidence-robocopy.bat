@@ -590,8 +590,8 @@ rem broken at spaces with a hanging indent (:emit_wrapped); a line of exactly
 rem 80 makes some 80-column consoles add an empty line, hence 79. A word
 rem longer than the room left (a SHA-256, a path) stays whole. Sections open
 rem with a blank line, RULE_LIGHT and a title (:write_section_heading); the
-rem header and the result block sit between RULE_HEAVY lines. BLANKS is a
-rem run of spaces to cut indents from.
+rem header's title and the result block sit between RULE_HEAVY lines. BLANKS
+rem is a run of spaces to cut indents from.
 set "OUTPUT_WIDTH=79"
 rem Loops over the parts of a value (the leading or trailing spaces of a
 rem line, the lines a text wraps into, the items of a "|"-separated CONFIG
@@ -758,7 +758,7 @@ set "DASHBOARD_LISTS_SIDE_BY_SIDE_MIN_COLUMNS=160"
 set /a "DASHBOARD_MIN_WINDOW_ROWS=DASHBOARD_BLOCK_FIXED_LINES + 2 + DASHBOARD_LIST_ROWS_MIN + 2"
 set /a "DASHBOARD_MIN_WINDOW_COLUMNS=OUTPUT_WIDTH + 1"
 set "DASHBOARD_CELL_WIDTH=40"
-set "DASHBOARD_ENVIRONMENT_FIELDS=script started host user os elevated clock sync release mode sleep"
+set "DASHBOARD_ENVIRONMENT_FIELDS=started host os account mode script elevated clock sync release sleep"
 set "DASHBOARD_HIGHLIGHTS=elevation_noted:elevated_summary:info clock_warned:time_source_summary:warn clock_warned:last_sync_summary:warn latest_release_warning:latest_release_summary:warn power_warned:sleep_summary:warn filesystem_warned_source:header_source_volume:warn filesystem_warned_destination:header_destination_volume:warn location_serial_warned:header_source_volume:warn location_path_warned:header_source_set:warn reference_missing_warned:header_reference_record:warn destination_not_empty_warned:destination_state_text:warn recovered_warned_source:pair_source_root_text:warn"
 set "DASHBOARD_FIELD_script_LABEL=Script"
 set "DASHBOARD_FIELD_script_VAR=header_script"
@@ -766,8 +766,8 @@ set "DASHBOARD_FIELD_started_LABEL=Started (UTC)"
 set "DASHBOARD_FIELD_started_VAR=start_utc_iso"
 set "DASHBOARD_FIELD_host_LABEL=Host"
 set "DASHBOARD_FIELD_host_VAR=header_host"
-set "DASHBOARD_FIELD_user_LABEL=User"
-set "DASHBOARD_FIELD_user_VAR=header_user_name"
+set "DASHBOARD_FIELD_account_LABEL=Account"
+set "DASHBOARD_FIELD_account_VAR=header_user_account"
 set "DASHBOARD_FIELD_os_LABEL=OS"
 set "DASHBOARD_FIELD_os_VAR=header_os"
 set "DASHBOARD_FIELD_elevated_LABEL=Elevated"
@@ -4303,55 +4303,38 @@ exit /b 0
 rem -- Header and environment -------------------------------------------------
 
 :write_header
-rem Write the run header: the warnings first, then three sections:
-rem environment, source, destination, and a forensic run's History row
-rem (its items built here first, 2.8.0). With the live display on, every
-rem line goes to the log alone (:emit_line); the display draws its own
-rem columns from the same variables.
+rem Write the run header (2.10.0: the shared console frame's order): the
+rem title and the fields every tool has (:write_header_opening), this
+rem script's own fields, the Warnings, then the source, the destination
+rem and a forensic run's history (its items built here first, 2.8.0), each
+rem a section of its own. With the live display on, every line goes to the
+rem log alone (:emit_line); the display draws its own columns from the same
+rem variables.
 if "%run_mode%"=="forensic" call :build_run_history_items
 call :format_utc_offset local_utc_offset
-call :describe_windows header_os
 set "robocopy_path=%tool_robocopy%"
 set "certutil_path=%tool_certutil%"
-set "header_script=%TOOL_NAME% %TOOL_VERSION%"
-set "header_started=%start_utc_iso% (source: %start_utc_source%)"
 set "header_utc_offset=%local_utc_offset% (robocopy's Started/Ended and ERROR times are local; its file times are UTC)"
-call :describe_user header_user
-call :describe_host header_host
 set "header_excluded=volume housekeeping at a drive root only (see Source)"
 set "header_retries=%RETRY_COUNT% x %RETRY_WAIT_SECONDS% s"
 set "header_verify=no (not for evidence)"
 if "%verification_enabled%"=="1" set "header_verify=SHA-256 hash and metadata (size, last-modified time), every file, on screen only"
 if "%run_mode%"=="forensic" set "header_verify=SHA-256 hash and metadata (size, last-modified time), every file; run records against the history and their seals"
-set "warning_count=0"
-if exist "%temp_warnings%" for /f "usebackq delims=" %%L in ("%temp_warnings%") do set /a "warning_count+=1"
-set "msg================================================================================" & call :show_and_log msg
-set "msg=Warnings (read before relying on this copy)" & call :show_and_log msg
-if %warning_count% equ 0 (
-    set "msg=  none"
-    call :show_and_log msg
-) else for /f "usebackq delims=" %%L in ("%temp_warnings%") do (
-    set "msg=  %%L"
-    call :show_and_log msg
-)
-set "msg=  Findings made after the copy (such as links not copied) are in the summary." & call :show_and_log msg
-set "msg=" & call :show_and_log msg
-set "msg=Environment" & call :show_and_log msg
-call :log_field "Script" header_script
+set "header_purpose=copy evidence, verify it and record the run"
+if "%run_kind%"=="check" set "header_purpose=verify a set in place and record the check"
+if "%run_kind%"=="relocate" set "header_purpose=move a set, verify it and record the move"
+if "%run_mode%"=="nonforensic" set "header_purpose=plain copy, not for evidence"
+call :write_header_opening log_destination_text both
+if "%run_mode%"=="forensic" call :log_field "Log during run" log_staged_path
 call :log_field "Script path" script_path
-call :log_field "Script SHA-256" script_sha256
 call :log_field "Latest release" latest_release_text
-call :log_field "Mode" header_mode
 call :log_field "Confirmations" header_confirmations
-call :log_field "Started (UTC)" header_started
 call :log_field "Local UTC offset" header_utc_offset
 call :log_field "Time source" header_time_source
 call :log_field "Last time sync" header_last_sync
-call :log_field "Host" header_host
-call :log_field "User" header_user
-call :log_field "OS" header_os
-call :log_field "Encoding" header_encoding
+call :log_field "Account SID" header_user_sid
 call :log_field "Elevated" header_elevated
+call :log_field "Encoding" header_encoding
 call :log_field "robocopy" robocopy_path
 call :log_field "certutil" certutil_path
 call :log_field "Sleep when idle" header_sleep
@@ -4360,33 +4343,76 @@ call :log_field "Retries" header_retries
 call :log_field "Progress" header_progress
 call :log_field "Verify" header_verify
 call :log_field "Writes" header_writes
+call :write_header_warnings
 if "%run_mode%"=="forensic" (call :write_header_sets) else call :write_header_plain_directories
-set "msg================================================================================" & call :show_and_log msg
 set "header_written=1"
 exit /b 0
+
+:write_header_opening  logPathVar  target
+rem Caller's scope (:write_header, :write_abort_header): the header's title,
+rem "<tool> <version>: <header_purpose>" between heavy rules, then the
+rem fields every tool of the shared console frame has, in its order. Sets
+rem header_script, header_started, header_host, header_os and header_user
+rem with its parts (:describe_user), which the display and the history use
+rem too. A non-forensic run has no log, so no Log field.
+set "header_script=%TOOL_NAME% %TOOL_VERSION%"
+set "header_started=%start_utc_iso% (source: %start_utc_source%)"
+call :describe_host header_host
+call :describe_windows header_os
+call :describe_user header_user
+set "header_title=%header_script%: %header_purpose%"
+call :emit_line RULE_HEAVY %~2
+call :emit_free_text header_title %~2
+call :emit_line RULE_HEAVY %~2
+call :log_field "Started (UTC)" header_started %~2
+call :log_field "Host" header_host %~2
+call :log_field "OS" header_os %~2
+call :log_field "Account" header_user_account %~2
+call :log_field "Mode" header_mode %~2
+call :log_field "Script" header_script %~2
+if defined script_sha256 call :log_field "Script SHA-256" script_sha256 %~2
+if "%run_mode%"=="forensic" call :log_field "Log" %~1 %~2
+exit /b 0
+
+:write_header_warnings
+rem The header's Warnings section: everything found before the copy that an
+rem analyst should be wary of (:add_warning), or "none".
+set "warning_count=0"
+if exist "%temp_warnings%" for /f "usebackq delims=" %%L in ("%temp_warnings%") do set /a "warning_count+=1"
+set "heading=Warnings (read before relying on this copy)"
+call :write_section_heading heading both
+if %warning_count% equ 0 (
+    set "msg=  none"
+    call :show_and_log msg
+) else for /f "usebackq delims=" %%L in ("%temp_warnings%") do (
+    set "msg=  %%L"
+    call :show_and_log msg
+)
+set "msg=  Findings made after the copy (such as links not copied) are in the summary." & call :show_and_log msg
+exit /b 0
+
+:write_header_section_title  title  target
+rem Open the header's Source or Destination section: as every section, or,
+rem for the live display (target "file"), its title alone.
+setlocal
+set "heading=%~1"
+if "%~2"=="file" (call :emit_line heading file) else call :write_section_heading heading %~2
+endlocal & exit /b 0
 
 :write_abort_header
 rem A forensic run aborted after its log was started but before its header
 rem (:abort): write what is known at that point, to the log only, so the
 rem kept log says what ran, where and when. The console keeps its one
-rem result block.
-set "abort_header_script=%TOOL_NAME% %TOOL_VERSION%"
-set "abort_header_started=%start_utc_iso% (source: %start_utc_source%)"
-call :describe_user abort_header_user
-call :describe_host abort_header_host
-set "msg=Environment (the run was aborted before its header was complete)"
-call :emit_free_text msg log
-call :log_field "Script" abort_header_script log
+rem result block. The log stays where it was staged, so Log names that.
+set "header_purpose=run stopped before its header was complete"
+call :write_header_opening log_staged_path log
 call :log_field "Script path" script_path log
-if defined script_sha256 call :log_field "Script SHA-256" script_sha256 log
-call :log_field "Started (UTC)" abort_header_started log
-call :log_field "Host" abort_header_host log
-call :log_field "User" abort_header_user log
+call :log_field "Account SID" header_user_sid log
+call :log_field "Elevated" header_elevated log
 if defined source_path call :log_field "Source" source_path log
 if defined source_set_path call :log_field "Source set" source_set_path log
 if defined destination_path call :log_field "Destination" destination_path log
 if defined destination_set_path call :log_field "Destination set" destination_set_path log
-set "msg=" & call :emit_free_text msg log
 exit /b 0
 
 :write_header_sets
@@ -4394,7 +4420,7 @@ rem Forensic run: the source and destination sections, set by set, one
 rem below the other (the log always, and the plain output; with the live
 rem display on they reach the log alone, and the display draws its own
 rem columns, side by side from HEADER_SIDE_BY_SIDE_MIN_COLUMNS:
-rem :dashboard_build_header_sections), then the History row.
+rem :dashboard_build_header_sections), then the run history.
 set "header_source_set=none: raw evidence (a first copy)"
 if defined source_set_path set "header_source_set=%source_set_with_backslash%"
 set "header_source_evidence=%source_with_backslash%"
@@ -4407,10 +4433,11 @@ call :write_header_set_fields both
 exit /b 0
 
 :write_header_set_fields  target
-rem The Source and Destination sections as fields, one below the other, to
-rem the console, the log or both.
-set "msg=" & call :emit_free_text msg %~1
-set "msg=Source" & call :emit_free_text msg %~1
+rem The Source and Destination sections as fields, one below the other,
+rem then the runs of the history, to the console, the log or both; or to the
+rem display's file, whose Destination section has the log's two paths too
+rem (elsewhere they are in the header's opening fields).
+call :write_header_section_title "Source" %~1
 call :log_field "Set directory" header_source_set %~1
 call :log_field "Evidence directory" header_source_evidence %~1
 call :log_field "Chosen" source_set_rule %~1
@@ -4420,17 +4447,19 @@ call :log_field "Reference record" header_reference_record %~1
 call :log_field "History" header_history %~1
 call :log_field "Previous run" header_previous_run %~1
 if defined header_previous_run_seal call :log_field_continued header_previous_run_seal %~1
-set "msg=" & call :emit_free_text msg %~1
-set "msg=Destination" & call :emit_free_text msg %~1
+call :write_header_section_title "Destination" %~1
 call :log_field "Set directory" destination_set_with_backslash %~1
 call :log_field "Evidence directory" destination_with_backslash %~1
 call :log_field "Chosen" destination_set_rule %~1
 call :log_field "Was" destination_state_text %~1
 call :log_field "Volume" header_destination_volume %~1
 call :log_field "Run record" header_records %~1
-call :log_field "Log" log_destination_text %~1
-call :log_field "Log during run" log_staged_path %~1
-set "msg=" & call :emit_free_text msg %~1
+if "%~1"=="file" call :log_field "Log" log_destination_text file
+if "%~1"=="file" call :log_field "Log during run" log_staged_path file
+if not "%~1"=="file" (
+    set "heading=Run history"
+    call :write_section_heading heading %~1
+)
 call :write_run_history_rows %~1
 exit /b 0
 
@@ -4612,13 +4641,11 @@ rem as a file (:dashboard_emit_fields).
 setlocal
 set "plain_directories_target=%~1"
 if not defined plain_directories_target set "plain_directories_target=both"
-set "msg=" & call :emit_free_text msg %plain_directories_target%
-set "msg=Source" & call :emit_free_text msg %plain_directories_target%
+call :write_header_section_title "Source" %plain_directories_target%
 call :log_field "Contents of" source_with_backslash %plain_directories_target%
 call :log_field "Volume" header_source_volume %plain_directories_target%
 call :log_housekeeping source "Skipped at root" %plain_directories_target%
-set "msg=" & call :emit_free_text msg %plain_directories_target%
-set "msg=Destination" & call :emit_free_text msg %plain_directories_target%
+call :write_header_section_title "Destination" %plain_directories_target%
 call :log_field "Copied into" destination_with_backslash %plain_directories_target%
 call :log_field "Was" destination_state_text %plain_directories_target%
 call :log_field "Volume" header_destination_volume %plain_directories_target%
@@ -4628,7 +4655,7 @@ endlocal & exit /b 0
 :check_environment
 rem Run every check an analyst should know about before relying on the copy,
 rem and collect the results as one list of warnings (:add_warning). The list
-rem heads the log header and is repeated in the summary.
+rem is a section of the log header and is repeated in the summary.
 call :check_power
 call :read_clock_status
 call :check_utc_offset
@@ -5224,8 +5251,9 @@ exit /b 0
 :describe_user  outVar
 rem The account running the script, from its logon token ("whoami /user":
 rem name and SID), not from environment variables, which can be changed in a
-rem session. Falls back to USERDOMAIN\USERNAME, marked as such. <outVar>_name
-rem gets the name alone (the display's environment cell).
+rem session. Falls back to USERDOMAIN\USERNAME, marked as such. The header's
+rem two fields get its parts: <outVar>_account the name, with "(elevated)"
+rem where the run is, and <outVar>_sid the SID.
 setlocal
 set "user_name="
 set "user_sid="
@@ -5234,10 +5262,12 @@ if defined tool_whoami for /f "tokens=1,2 delims=," %%A in ('2^>nul "%tool_whoam
     set "user_sid=%%~B"
 )
 set "text=%USERDOMAIN%\%USERNAME% (from environment variables; whoami failed)"
-set "name_only=%USERDOMAIN%\%USERNAME% (environment variables)"
+set "account=%USERDOMAIN%\%USERNAME% (from environment variables; whoami failed)"
 if defined user_name set "text=%user_name% (SID %user_sid%)"
-if defined user_name set "name_only=%user_name%"
-endlocal & set "%~1=%text%" & set "%~1_name=%name_only%"
+if defined user_name set "account=%user_name%"
+if defined is_elevated set "account=%account% (elevated)"
+if not defined user_sid set "user_sid=unknown (whoami failed)"
+endlocal & set "%~1=%text%" & set "%~1_account=%account%" & set "%~1_sid=%user_sid%"
 exit /b 0
 
 :describe_host  outVar
