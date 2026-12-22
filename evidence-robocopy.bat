@@ -466,7 +466,7 @@ rem                                stops before anything is written when it
 rem                                is missing; 0: the check that uses it
 rem                                reports it absent or falls back, as it
 rem                                did when the program failed
-set "SYSTEM_TOOLS=robocopy certutil findstr find sort fc more mode attrib chcp ping reg tasklist whoami hostname sc fsutil chkntfs w32tm powercfg curl wmic net"
+set "SYSTEM_TOOLS=robocopy certutil findstr find sort fc more mode attrib chcp ping reg tasklist whoami hostname sc fsutil chkntfs w32tm powercfg curl wmic net timeout"
 set "SYSTEM_TOOL_robocopy_FILE=System32\robocopy.exe"
 set "SYSTEM_TOOL_robocopy_REQUIRED=1"
 set "SYSTEM_TOOL_certutil_FILE=System32\certutil.exe"
@@ -513,6 +513,8 @@ set "SYSTEM_TOOL_wmic_FILE=System32\wbem\wmic.exe"
 set "SYSTEM_TOOL_wmic_REQUIRED=0"
 set "SYSTEM_TOOL_net_FILE=System32\net.exe"
 set "SYSTEM_TOOL_net_REQUIRED=0"
+set "SYSTEM_TOOL_timeout_FILE=System32\timeout.exe"
+set "SYSTEM_TOOL_timeout_REQUIRED=0"
 
 rem Ordered fallbacks: each name is a helper (:utc_from_<name> or
 rem :elevation_check_<name>), tried in turn until one succeeds. Pure batch and
@@ -569,6 +571,13 @@ set "FREE_SPACE_MARGIN_MIB=64"
 rem Invalid answers allowed per prompt before the run aborts. Stops an endless
 rem loop when there is no console input (e.g. input redirected or closed).
 set "MAX_PROMPT_ATTEMPTS=10"
+
+rem An empty answer at a console counts as Enter only when the script went on
+rem within this many hundredths of a second of it (:enter_was_pressed).
+rem Ctrl+C leaves a question empty as well, but cmd's own question
+rem ("Terminate batch job") then comes in between. Workshop fullscreen-1: 17
+rem of 17 Enters were taken, and none of 60 Ctrl+C answered N.
+set "ENTER_MAX_LAG_CENTISECONDS=10"
 
 rem Final verdicts and their exit codes.
 set "EXIT_CODE_PASS=0"
@@ -812,6 +821,7 @@ if defined evidence_robocopy_update_check if "%evidence_robocopy_update_check%"=
 
 call :init_state
 call :resolve_system_tools || goto :abort
+call :read_input_state
 call :init_console_vt
 call :init_console_colour
 rem The arguments are parsed without CALL (2.6.0): CALL expands a "%" in
@@ -901,6 +911,7 @@ call :read_history || goto :abort
 if not "%run_kind%"=="copy" call :require_reference_record || goto :abort
 call :check_environment
 call :check_script_against_previous_run
+set "script_check_ran=1"
 call :check_location_against_previous_run
 call :choose_script_copy
 call :precheck_run_records
@@ -925,10 +936,7 @@ rem scrollback, gets the result block and the closing lines.
 (call :run_recorded_work) 8>"%temp_dashboard_watch_lock%"
 call :write_result_block console
 call :show_closing_lines
-call :cleanup_temp
-call :restore_console_code_page
-if not defined argument_nopause if not defined dashboard_paused pause
-exit /b %exit_code%
+goto :end_run
 
 rem --- The copy step of a forensic run, by kind ----------------------------
 :copy_evidence
@@ -1008,10 +1016,28 @@ rem (MAIN above): the watchdog switches the console back when the lock
 rem opens without the end marker.
 (call :run_plain_recorded_work) 8>"%temp_dashboard_watch_lock%"
 call :write_summary
+goto :end_run
+
+rem --- The end of every run ------------------------------------------------
+:end_run
+rem Reached with goto alone, from MAIN's two ends and :abort: a CALL's
+rem return would be lost at the last line. The working files and the code
+rem page go first, since closing the window ends the run there. Then the
+rem wait, where the window would otherwise close on the result
+rem (:choose_closing_wait). PAUSE in a child's loop ignores ordinary keys;
+rem Ctrl+C ends the child. (goto) with no label ends this batch file, and
+rem cmd carries on with the rest of the line, read whole before: so cmd has
+rem no batch to ask about ("Terminate batch job"), and the exit code is the
+rem run's (in a plain loop Ctrl+C lost it: workshop fullscreen-2).
+rem exit_code is put in as the line is read; the last command sets it.
 call :cleanup_temp
 call :restore_console_code_page
-if not defined argument_nopause if not defined dashboard_paused pause
-exit /b %exit_code%
+call :choose_closing_wait
+if "%closing_wait%"=="none" exit /b %exit_code%
+echo(
+if "%closing_wait%"=="any key" (pause & exit /b %exit_code%)
+echo The run is over. Close this window or press Ctrl+C to finish.
+(goto) 2>nul & "%ComSpec%" /d /c "for /l %%N in (1,1,1000000) do @pause >nul" & "%ComSpec%" /d /c exit %exit_code%
 
 :run_plain_work
 rem The non-forensic run's work under the live display (2.7.0), called by
@@ -1116,8 +1142,8 @@ echo                            /relocate: 1 (move)
 echo                            copy or relocate (below): copy
 echo                            /nonforensic: 1 (continue), 1 (compare), and
 echo                              1 (continue) when the destination isn't empty
-echo   /nopause               no "Press any key" at the end; the exit code is the
-echo                          result; no art at the start
+echo   /nopause               no wait at the end; the exit code is the result; no
+echo                          art at the start
 echo   /redraw ^<seconds^>      the live display's redraw interval, 1 to %DASHBOARD_REDRAW_MAX_SECONDS%
 echo                          (default %DASHBOARD_POLL_SECONDS%): the loops redraw at most this often
 echo                          and the copy's progress is read this often. Cost on
@@ -1163,7 +1189,7 @@ echo   Destination columns sit side by side.
 echo.
 echo Exit codes:
 echo   %EXIT_CODE_PASS% PASS
-echo   %EXIT_CODE_FAIL% FAIL
+echo   %EXIT_CODE_FAIL% FAIL, or STOPPED (stopped before the copy or the check)
 echo   %EXIT_CODE_UNVERIFIED% UNVERIFIED (copied, not verified)
 exit /b 0
 
@@ -1259,6 +1285,14 @@ set "staging_dir_missing="
 set "staged_relocation_path="
 set "seal_incomplete="
 set "original_code_page="
+set "question_asked="
+set "question_refusal="
+set "input_state="
+set "start_utc_iso="
+set "script_check_ran="
+set "stopped_coverage="
+set "run_mode="
+set "run_kind="
 set "history_base_path="
 set "history_base_side="
 set "history_base_missing="
@@ -1337,7 +1371,6 @@ if not defined console_vt exit /b 0
 set "colour_end=%escape_character%[0m"
 set "coloured_pass=%escape_character%[%COLOUR_PASS%mPASS%colour_end%"
 set "coloured_fail=%escape_character%[%COLOUR_FAIL%mFAIL%colour_end%"
-set "coloured_not_run=%escape_character%[%COLOUR_WARN%mNOT RUN%colour_end%"
 set "coloured_warn=%escape_character%[%COLOUR_WARN%mWARN%colour_end%"
 set "coloured_warn_tag=%escape_character%[%COLOUR_WARN%m[WARN]%colour_end%"
 set "coloured_info_tag=%escape_character%[%COLOUR_INFO%m[INFO]%colour_end%"
@@ -1346,6 +1379,7 @@ set "coloured_run_failed_start=%escape_character%[%COLOUR_FAIL%m"
 set "coloured_verdict_pass=%escape_character%[%COLOUR_BOLD%;%COLOUR_PASS%mPASS%colour_end%"
 set "coloured_verdict_fail=%escape_character%[%COLOUR_BOLD%;%COLOUR_FAIL%mFAIL%colour_end%"
 set "coloured_verdict_unverified=%escape_character%[%COLOUR_BOLD%;%COLOUR_WARN%mUNVERIFIED%colour_end%"
+set "coloured_verdict_stopped=%escape_character%[%COLOUR_BOLD%;%COLOUR_FAIL%mSTOPPED%colour_end%"
 set "console_colour=1"
 exit /b 0
 
@@ -1542,13 +1576,9 @@ rem set by :init_dashboard). None with /nopause: a run started by another
 rem program, with nobody to read it. The live display shows it too, with
 rem rows to spare (:dashboard_layout).
 if not defined argument_nopause call :write_banner_art
-echo Script: %BRAND_NAME% (%TOOL_NAME%)
-echo Version: %TOOL_VERSION%
-echo Author: outis
-echo Licence: 0BSD
+echo %BRAND_NAME% %TOOL_VERSION% (%TOOL_NAME%): %BRAND_TAGLINE%
 echo.
-echo Tip: don't click inside this window while it runs: a QuickEdit selection
-echo       pauses the copy until you press Esc.
+echo A click in this window can pause it until Esc or Enter.
 echo.
 exit /b 0
 
@@ -1917,18 +1947,17 @@ exit /b 0
 
 :confirm_nonforensic
 rem /nonforensic is for non-evidence copies; choosing it must be confirmed.
-echo NON-FORENSIC MODE: a plain copy with its progress on screen. No log and
-echo   no records are kept, and custody files and histories are copied like
-echo   any other file: not for evidence.
-echo 1. Continue with a non-forensic copy
-echo 2. Stop
+set "question_text=NON-FORENSIC MODE: not for evidence. Continue?"
+set "question_line_1=  A plain copy with its progress on screen. No log and no records are kept, and custody files and histories are copied like any other file."
+set "question_line_2=  1. Continue with a non-forensic copy"
+set "question_line_3=  2. Stop"
+set "question_line_count=3"
 call :ask_choice nonforensic_answer "1 2" || exit /b 1
 if "%nonforensic_answer%"=="2" (
     set "abort_reason=Stopped at the user's choice."
     exit /b 1
 )
 call :use_eta_mode
-echo.
 exit /b 0
 
 :use_eta_mode
@@ -1964,17 +1993,15 @@ rem source_set_with_backslash (empty for raw evidence), evidence_directory_name,
 rem set_directory_name and source_set_rule.
 call :find_default_source_set
 set "source_set_rejected_answers=0"
-rem The first prompt follows the elevation notice's blank line; a retry
-rem gets one of its own after the refusal (round 12.10: two blank lines
-rem once the line between them had gone).
-goto ask_source_set_prompt
 :ask_source_set_again
-echo.
-:ask_source_set_prompt
-call :ask_directory source_given "SOURCE directory" 1 1 || exit /b 1
+set "question_text=Source directory"
+set "question_line_1=  A set directory, its evidence directory, or raw evidence, as a full path."
+if not "%run_kind%"=="copy" set "question_line_1=  A set directory, or its evidence directory, as a full path."
+set "question_line_count=1"
+call :ask_directory source_given "source directory" 1 1 || exit /b 1
 call :identify_source_set && call :accept_source_for_run_kind && exit /b 0
-call :show identify_problem
-if defined argument_source (set "abort_reason=The source given on the command line was refused (see above)." & exit /b 1)
+set "question_refusal=%identify_problem%"
+if defined argument_source (call :show question_refusal & set "abort_reason=The source given on the command line was refused (see above)." & exit /b 1)
 call :count_rejected_answer source_set_rejected_answers "source directory" || exit /b 1
 goto ask_source_set_again
 
@@ -2027,12 +2054,12 @@ rem history row into the set it checks (owner, 2026-10-20: an unrecorded
 rem verification has no custody value), the one thing a forensic run ever
 rem writes into the set it was given; confirmed before anything else. The
 rem set then stands in for the destination (:take_set_as_destination).
-echo.
-set "msg=This verifies the set in place: %source_set_path%" & call :show msg
-echo A run record is added and the history updated; the evidence and the
-echo   earlier records are left as they are, and nothing is copied.
-echo 1. Verify it and record the check
-echo 2. Stop
+set "question_text=Verify this set in place?"
+set "question_line_1=  %source_set_path%"
+set "question_line_2=  A run record is added and the history updated; the evidence and the earlier records are left as they are, and nothing is copied."
+set "question_line_3=  1. Verify it and record the check"
+set "question_line_4=  2. Stop"
+set "question_line_count=4"
 call :ask_choice check_answer "1 2" || exit /b 1
 if "%check_answer%"=="2" (
     set "abort_reason=Stopped at the user's choice."
@@ -2071,19 +2098,23 @@ set "relocate_from_path=%source_set_path%"
 set "relocate_from_with_backslash=%source_set_with_backslash%"
 set "relocate_rejected_answers=0"
 :ask_relocation_target_again
-echo.
-call :ask_directory relocate_target "NEW LOCATION of the set (a full path)" 0 0 || exit /b 1
-call :check_relocation_target || (
-    call :show identify_problem
-    if defined argument_destination set "abort_reason=The new location given on the command line was refused (see above)." & if defined argument_destination exit /b 1
-    call :count_rejected_answer relocate_rejected_answers "new location" || exit /b 1
-    goto ask_relocation_target_again
-)
-echo.
-set "msg=This moves the set %relocate_from_path% to %relocate_target_path%. The set is then verified at its new location, and the move is recorded in it."
-call :show msg
-echo 1. Move it
-echo 2. Stop
+set "question_text=New location of the set"
+set "question_line_1=  A path that doesn't exist yet, in an existing directory on the set's volume, as a full path."
+set "question_line_count=1"
+call :ask_directory relocate_target "new location" 0 0 || exit /b 1
+call :check_relocation_target && goto ask_relocation_target_confirm
+set "question_refusal=%identify_problem%"
+if defined argument_destination (call :show question_refusal & set "abort_reason=The new location given on the command line was refused (see above)." & exit /b 1)
+call :count_rejected_answer relocate_rejected_answers "new location" || exit /b 1
+goto ask_relocation_target_again
+:ask_relocation_target_confirm
+set "question_text=Move this set?"
+set "question_line_1=  From: %relocate_from_path%"
+set "question_line_2=  To: %relocate_target_path%"
+set "question_line_3=  The set is then verified at its new location, and the move is recorded in it."
+set "question_line_4=  1. Move it"
+set "question_line_5=  2. Stop"
+set "question_line_count=5"
 call :ask_choice relocate_answer "1 2" || exit /b 1
 if "%relocate_answer%"=="2" (
     set "abort_reason=Stopped at the user's choice."
@@ -2184,10 +2215,12 @@ if defined relocate_old_present if not defined relocate_new_present (
 )
 if defined relocate_old_present if defined relocate_new_present (
     set "abort_reason=After the move both %relocate_from_path% and %relocate_target_path% exist: check both before doing anything else. Nothing of this run is recorded."
+    set "stopped_coverage=both paths exist after the move; nothing was verified"
     exit /b 1
 )
 if not defined relocate_new_present (
     set "abort_reason=After the move neither %relocate_from_path% nor %relocate_target_path% holds the set: check the volume before doing anything else. Nothing of this run is recorded."
+    set "stopped_coverage=the set is at neither path after the move; nothing was verified"
     exit /b 1
 )
 set "msg=Moved. The set is verified at its new location below."
@@ -2248,7 +2281,9 @@ set "default_source_path="
 set "normalise_path_input=%script_dir%"
 call :normalise_path || exit /b 0
 set "inspect_directory_with_backslash=%normalise_path_with_backslash%"
+set "inspect_until_ruled_out=1"
 call :inspect_set_directory
+set "inspect_until_ruled_out="
 if defined inspect_unreadable exit /b 0
 if not "%inspect_evidence_count%"=="1" exit /b 0
 if not "%inspect_unexpected_count%"=="0" exit /b 0
@@ -2350,14 +2385,12 @@ rem destination_with_backslash (the evidence directory in it),
 rem destination_set_rule, destination_state_text and destination_was_empty.
 set "destination_set_rejected_answers=0"
 :ask_destination_set_again
-echo.
-call :ask_directory destination_given "DESTINATION directory" 1 0 || exit /b 1
-call :identify_destination_set || (
-    call :show identify_problem
-    if defined argument_destination set "abort_reason=The destination given on the command line was refused (see above)." & if defined argument_destination exit /b 1
-    call :count_rejected_answer destination_set_rejected_answers "destination directory" || exit /b 1
-    goto ask_destination_set_again
-)
+set "question_text=Destination directory"
+set "question_line_1=  An existing directory, as a full path."
+set "question_line_count=1"
+call :ask_directory destination_given "destination directory" 1 0 || exit /b 1
+set "abort_reason=The destination given on the command line was refused (see above)."
+call :identify_destination_set || goto ask_destination_set_refused
 set "overlap_first_with_backslash=%source_with_backslash%"
 if defined source_set_with_backslash set "overlap_first_with_backslash=%source_set_with_backslash%"
 set "overlap_second_with_backslash=%destination_set_with_backslash%"
@@ -2368,11 +2401,11 @@ if "%destination_was_empty%"=="1" (
     if not defined source_link_warning call :offer_relocation_instead_of_copy || exit /b 1
     goto ask_destination_set_probe
 )
-echo.
-echo The destination already holds this set (a rerun or an update): files
-echo   that differ are copied again, and every file is verified.
-echo 1. Continue with this destination
-echo 2. Enter a different destination
+set "question_text=The destination already holds this set (a rerun or an update). Continue?"
+set "question_line_1=  Files that differ are copied again, and every file is verified."
+set "question_line_2=  1. Continue with this destination"
+set "question_line_3=  2. Enter a different destination"
+set "question_line_count=3"
 call :ask_choice destination_answer "1 2" || exit /b 1
 rem Answer 2 with the destination given on the command line would ask the
 rem same destination again: the run stops instead.
@@ -2387,15 +2420,13 @@ rem rerun confirmed: one directory under two paths is refused (2.9.0).
 call :refuse_destination_that_is_the_source || goto ask_destination_set_refused
 exit /b 0
 :ask_destination_set_overlap
-echo Source and destination must not be the same, or inside each other.
-if defined overlap_mapping_note call :show overlap_mapping_note
-if defined argument_destination (
-    set "abort_reason=The source and the destination given on the command line are the same, or inside each other."
-    exit /b 1
-)
+call :word_overlap_refusal
+set "abort_reason=The source and the destination given on the command line are the same, or inside each other."
 :ask_destination_set_refused
-rem The refusal has been shown (and abort_reason set, for /destination).
-if defined argument_destination exit /b 1
+rem identify_problem says why, abort_reason what the run stops with when
+rem the destination came from /destination.
+set "question_refusal=%identify_problem%"
+if defined argument_destination (call :show question_refusal & exit /b 1)
 call :count_rejected_answer destination_set_rejected_answers "destination directory" || exit /b 1
 goto ask_destination_set_again
 
@@ -2406,9 +2437,10 @@ rem not the set this script runs from: cmd reads this file as it goes) and
 rem the new set would be on the same volume (the volume serials match; a
 rem network path has none), the set can be moved there instead of copied.
 rem Asked once: Enter or "copy" keeps the copy (so an answer file that ends
-rem here keeps working: set /p at the end of input leaves the answer
-rem empty; /yes-to-all takes copy too); the word "relocate", typed in full,
-rem turns this run into a relocation and is its confirmation (the owner:
+rem here keeps working: the end of redirected input leaves the answer
+rem empty; at a console only Enter does, :ask_question; /yes-to-all takes
+rem copy too); the word "relocate", typed in full, turns this run into a
+rem relocation and is its confirmation (the owner:
 rem the word, typed or as the /relocate option, leaves no doubt of the
 rem intention). Its target is the set directory the copy would have used:
 rem D4's (made by the copy, so it doesn't exist yet) or, where the directory
@@ -2432,11 +2464,14 @@ call :describe_volume "%destination_set_path:~0,2%" offer_destination_volume_tex
 if "%offer_source_serial%"=="n/a" exit /b 0
 if "%offer_source_serial%"=="unknown" exit /b 0
 if /i not "%offer_source_serial%"=="%offer_destination_serial%" exit /b 0
-echo.
-set "msg=The destination is on the source set's volume (%offer_source_label_and_filesystem%; serial %offer_source_serial%): the set can be copied there, or moved there without copying (a relocation, recorded as /relocate records it, so later copies don't warn that it was moved)."
-call :show msg
-echo Press Enter (or type copy) to copy; type relocate to move it.
+set "question_text=Copy the set there, or move it?"
+set "question_default=copy"
+set "question_line_1=  The destination is on the source set's volume (%offer_source_label_and_filesystem%; serial %offer_source_serial%)."
+set "question_line_2=  copy: the set is copied there"
+set "question_line_3=  relocate: the set is moved there without copying (a relocation, recorded as /relocate records it, so later copies don't warn that it was moved)"
+set "question_line_count=3"
 if defined argument_yes_to_all (
+    call :write_question
     echo ^> copy ^(answered by /yes-to-all^)
     exit /b 0
 )
@@ -2447,12 +2482,11 @@ if %offer_relocation_attempts% gtr %MAX_PROMPT_ATTEMPTS% (
     set "abort_reason=No valid answer after %MAX_PROMPT_ATTEMPTS% attempts (no console input?)."
     exit /b 1
 )
-set "offer_relocation_answer="
-set /p "offer_relocation_answer=> "
-if not defined offer_relocation_answer exit /b 0
-if /i "%offer_relocation_answer%"=="copy" exit /b 0
-if /i "%offer_relocation_answer%"=="relocate" goto offer_relocation_move
-echo Invalid input: press Enter, or enter copy or relocate
+call :ask_question
+if not defined question_answer if defined question_default exit /b 0
+call :question_answer_is copy && exit /b 0
+call :question_answer_is relocate && goto offer_relocation_move
+set "question_refusal=Invalid input: enter copy or relocate"
 goto offer_relocation_ask
 :offer_relocation_move
 rem The empty directories (an empty evidence-named one inside, then the
@@ -2496,7 +2530,7 @@ rem for why and how; 2.9.0, round 15.8). Not probed: a check (no
 rem destination), a relocation chosen at the prompt (the directory has
 rem been removed), a set directory D4 has yet to make (it exists nowhere),
 rem a raw source with no directory above it (a drive root). Exit 1 with
-rem the refusal shown and abort_reason set (for /destination).
+rem the refusal in identify_problem and abort_reason set (for /destination).
 if not "%run_kind%"=="copy" exit /b 0
 call :is_directory destination_set_with_backslash || exit /b 0
 set "probe_source_directory_path=%source_set_path%"
@@ -2514,13 +2548,11 @@ set "probe_source_directory_with_backslash=%normalise_path_with_backslash%"
 call :probe_same_directory destination_set_with_backslash probe_source_directory_with_backslash
 if errorlevel 2 goto refuse_destination_that_is_the_source_unknown
 if errorlevel 1 exit /b 0
-set "msg=The destination set directory (%destination_set_path%) is the source's set directory (%probe_source_directory_path%) under another path (a mapped drive letter and its share, a share under two names, a subst drive): a file created in the one was seen in the other. Nothing is copied onto itself."
-call :show msg
+set "identify_problem=The destination set directory (%destination_set_path%) is the source's set directory (%probe_source_directory_path%) under another path (a mapped drive letter and its share, a share under two names, a subst drive): a file created in the one was seen in the other. Nothing is copied onto itself."
 set "abort_reason=The destination given on the command line is the source's set directory under another path (see above)."
 exit /b 1
 :refuse_destination_that_is_the_source_unknown
-set "msg=Whether the destination set directory (%destination_set_path%) is the source's set directory (%probe_source_directory_path%) under another path couldn't be told: %probe_problem%. The destination is refused."
-call :show msg
+set "identify_problem=Whether the destination set directory (%destination_set_path%) is the source's set directory (%probe_source_directory_path%) under another path couldn't be told: %probe_problem%. The destination is refused."
 set "abort_reason=Whether the destination given on the command line is the source's set directory under another path couldn't be told (see above)."
 exit /b 1
 
@@ -3195,6 +3227,11 @@ rem and at a drive root also DRIVE_ROOT_HOUSEKEEPING_DIRS and _FILES.
 rem inspect_unreadable is 1 when the directory couldn't be listed: the
 rem counts then say nothing, and every caller refuses the directory
 rem (:refuse_unlistable_directory) or, for the Enter default, offers none.
+rem With inspect_until_ruled_out defined (the Enter default, 2.10.0) the
+rem entries after the first one that rules the directory out are not looked
+rem at, and the counts stop there: each takes about 0.2 s, and the script may
+rem sit among hundreds of files.
+set "inspect_ruled_out="
 set "inspect_evidence_count=0"
 set "inspect_evidence_name="
 set "inspect_unexpected_count=0"
@@ -3204,7 +3241,7 @@ set "inspect_directory_is_drive_root="
 call :is_drive_root inspect_directory_with_backslash && set "inspect_directory_is_drive_root=1"
 call :list_directory "/b /a" inspect_directory_with_backslash temp_directory_listing || set "inspect_unreadable=1"
 if defined inspect_unreadable exit /b 0
-for /f "usebackq eol=/ delims=" %%E in ("%temp_directory_listing%") do (
+for /f "usebackq eol=/ delims=" %%E in ("%temp_directory_listing%") do if not defined inspect_ruled_out (
     set "inspect_entry_name=%%E"
     call :inspect_set_directory_entry
 )
@@ -3227,12 +3264,14 @@ call :name_matches_list inspect_entry_name IGNORED_CUSTODY_FILES && exit /b 0
 if defined inspect_directory_is_drive_root call :name_matches_list inspect_entry_name DRIVE_ROOT_HOUSEKEEPING_FILES && exit /b 0
 set /a "inspect_unexpected_count+=1"
 set "inspect_unexpected_name=%inspect_entry_name%"
+if defined inspect_until_ruled_out set "inspect_ruled_out=1"
 exit /b 0
 :inspect_set_directory_entry_directory
 if /i "%inspect_entry_name%"=="%RECORDS_DIR_NAME%" exit /b 0
 if defined inspect_directory_is_drive_root call :name_matches_list inspect_entry_name DRIVE_ROOT_HOUSEKEEPING_DIRS && exit /b 0
 set /a "inspect_evidence_count+=1"
 set "inspect_evidence_name=%inspect_entry_name%"
+if defined inspect_until_ruled_out if %inspect_evidence_count% gtr 1 set "inspect_ruled_out=1"
 exit /b 0
 
 :is_custody_file_name  nameVar
@@ -3324,41 +3363,47 @@ exit /b 0
 
 :ask_plain_paths
 rem /nonforensic: ask for the source and destination directories; the source's
-rem contents are copied into the destination. No default source.
-echo The CONTENTS of the source directory are copied into the destination
-echo   directory.
+rem contents are copied into the destination. No default source. A refusal
+rem goes back to a question, never to a path given on the command line,
+rem which would be the same again: that stops the run.
 set "plain_paths_rejected_answers=0"
 :ask_plain_paths_source
-echo.
-call :ask_directory source "SOURCE directory" 1 0 || exit /b 1
+set "question_text=Source directory"
+set "question_line_1=  Its contents are copied, not the directory itself. A full path."
+set "question_line_count=1"
+call :ask_directory source "source directory" 1 0 || exit /b 1
 :ask_plain_paths_destination
-echo.
-call :ask_directory destination "DESTINATION directory" 1 0 || exit /b 1
+set "question_text=Destination directory"
+set "question_line_1=  The source's contents are copied into it. An existing directory, as a full path."
+set "question_line_count=1"
+call :ask_directory destination "destination directory" 1 0 || exit /b 1
 set "overlap_first_with_backslash=%source_with_backslash%"
 set "overlap_second_with_backslash=%destination_with_backslash%"
-call :paths_overlap && (
-    echo Source and destination must not be the same, or inside each other.
-    if defined overlap_mapping_note call :show overlap_mapping_note
-    call :count_rejected_answer plain_paths_rejected_answers "source and destination" || exit /b 1
-    goto ask_plain_paths_source
+call :paths_overlap || goto ask_plain_paths_content
+call :word_overlap_refusal
+set "question_refusal=%identify_problem%"
+if defined argument_source if defined argument_destination (
+    call :show question_refusal
+    set "abort_reason=The source and the destination given on the command line are the same, or inside each other."
+    exit /b 1
 )
+call :count_rejected_answer plain_paths_rejected_answers "source and destination" || exit /b 1
+goto ask_plain_paths_source
+:ask_plain_paths_content
 set "destination_was_empty=1"
 set "destination_state_text=empty"
 set "destination_content_unreadable="
 call :destination_has_content || goto ask_plain_paths_probe
 if defined destination_content_unreadable (
-    echo The destination directory couldn't be listed ^(access denied, or the
-    echo   device isn't readable^), so it can't be told whether it is empty: it
-    echo   is refused.
-    if defined argument_destination set "abort_reason=The destination given on the command line couldn't be listed (access denied, or the device isn't readable)." & if defined argument_destination exit /b 1
-    call :count_rejected_answer plain_paths_rejected_answers "destination directory" || exit /b 1
-    goto ask_plain_paths_destination
+    set "identify_problem=The destination directory couldn't be listed (access denied, or the device isn't readable), so it can't be told whether it is empty: it is refused."
+    set "abort_reason=The destination given on the command line couldn't be listed (access denied, or the device isn't readable)."
+    goto ask_plain_paths_refused
 )
-echo.
-echo The destination directory is not empty. Robocopy overwrites files there
-echo   that have the same name but a different size or timestamp.
-echo 1. Continue with this destination
-echo 2. Enter a different destination
+set "question_text=The destination directory is not empty. Continue?"
+set "question_line_1=  Robocopy overwrites files there that have the same name but a different size or timestamp."
+set "question_line_2=  1. Continue with this destination"
+set "question_line_3=  2. Enter a different destination"
+set "question_line_count=3"
 call :ask_choice destination_answer "1 2" || exit /b 1
 if "%destination_answer%"=="2" if defined argument_destination (
     set "abort_reason=Stopped at the user's choice: the destination given on the command line was not accepted."
@@ -3371,20 +3416,18 @@ set "destination_state_text=NOT empty (user chose to continue)"
 rem The destination settled (and, not empty, confirmed): the source
 rem directory and the destination under two paths are refused as one path
 rem given twice is (:probe_same_directory; 2.9.0).
+set "abort_reason=The destination given on the command line was refused (see above)."
 call :probe_same_directory destination_with_backslash source_with_backslash
 if errorlevel 2 goto ask_plain_paths_probe_unknown
 if errorlevel 1 exit /b 0
-set "msg=The destination (%destination_path%) is the source directory (%source_path%) under another path (a mapped drive letter and its share, a share under two names, a subst drive): a file created in the one was seen in the other. Nothing is copied onto itself."
-call :show msg
+set "identify_problem=The destination (%destination_path%) is the source directory (%source_path%) under another path (a mapped drive letter and its share, a share under two names, a subst drive): a file created in the one was seen in the other. Nothing is copied onto itself."
 goto ask_plain_paths_refused
 :ask_plain_paths_probe_unknown
-set "msg=Whether the destination (%destination_path%) is the source directory (%source_path%) under another path couldn't be told: %probe_problem%. The destination is refused."
-call :show msg
+set "identify_problem=Whether the destination (%destination_path%) is the source directory (%source_path%) under another path couldn't be told: %probe_problem%. The destination is refused."
 :ask_plain_paths_refused
-if defined argument_destination (
-    set "abort_reason=The destination given on the command line was refused (see above)."
-    exit /b 1
-)
+rem As at :ask_destination_set_refused.
+set "question_refusal=%identify_problem%"
+if defined argument_destination (call :show question_refusal & exit /b 1)
 call :count_rejected_answer plain_paths_rejected_answers "destination directory" || exit /b 1
 goto ask_plain_paths_destination
 
@@ -3405,10 +3448,10 @@ exit /b 1
 :ask_verification
 rem /nonforensic: verify or not. Not for evidence either way, so declining
 rem needs no further confirmation.
-echo.
-echo Once complete, compare the SHA-256 of every file with its source?
-echo 1. Compare SHA-256 (result on screen only)
-echo 2. Do not compare
+set "question_text=Once complete, compare the SHA-256 of every file with its source?"
+set "question_line_1=  1. Compare SHA-256 (result on screen only)"
+set "question_line_2=  2. Do not compare"
+set "question_line_count=2"
 call :ask_choice verification_answer "1 2" || exit /b 1
 if "%verification_answer%"=="1" (set "verification_enabled=1") else set "verification_enabled=0"
 echo.
@@ -8604,46 +8647,163 @@ exit /b 0
 
 rem -- Input ------------------------------------------------------------------
 
-:ask_choice  outVar  validChoices
-rem Read input until it is one of the space-separated validChoices. Exit 1
-rem (with abort_reason) after MAX_PROMPT_ATTEMPTS invalid answers.
+:read_input_state
+rem (MAIN, 2.10.0) input_state: console, redirected (a file, a pipe, nul) or
+rem unknown (no timeout.exe). TIMEOUT refuses redirected input with exit 1
+rem and takes nothing from it (workshop fullscreen-2); with /t 0 it doesn't
+rem wait. A hidden window counts as a console.
+set "input_state=unknown"
+if not defined tool_timeout exit /b 0
+set "input_state=redirected"
+"%tool_timeout%" /t 0 >nul 2>&1 && set "input_state=console"
+exit /b 0
+
+:ask_question
+rem Caller's scope, delayed expansion off. Every answer a person types is
+rem read here (2.10.0). IN, set by the caller for each question:
+rem   question_text      the question
+rem   question_line_<n>, question_line_count  the lines below it (what is
+rem                      expected, the numbered choices)
+rem   question_default   what Enter alone takes, or undefined
+rem   question_refusal   why the last answer was refused, or undefined
+rem OUT question_answer, as typed; undefined after Enter alone or at the end
+rem of redirected input. It may hold quotes and any other character: the
+rem callers read it with delayed expansion on (:question_answer_is) or take
+rem the quotes out first.
+rem
+rem SET /P leaves an empty answer after Ctrl+C as it does after Enter, and
+rem a stop was taken as Enter (2.9.4: the default source, the copy at the
+rem copy-or-relocate question). So at a console a child cmd reads the
+rem answer, in three steps of one FOR: SET /P; a program started, where a
+rem Ctrl+C ends the FOR; then the time and the answer into
+rem temp_typed_answer. An answer that isn't in that file was never entered,
+rem and an empty one counts only as :enter_was_pressed says; otherwise the
+rem question is asked again (after N at cmd's "Terminate batch job"; Y ends
+rem the script). The file is emptied first, so an earlier answer can't be
+rem read twice; where it can't be, SET /P runs here and the question has no
+rem default, so an empty answer is refused, whatever left it. With
+rem redirected input SET /P runs here too: there is no Ctrl+C to mistake.
+rem The child is given names, never values: "%%x%%" on its line is expanded
+rem by the child, once.
+set "question_answer="
+if "%input_state%"=="redirected" goto ask_question_in_line
+(type nul >"%temp_typed_answer%") 2>nul || (set "question_default=" & goto ask_question_in_line)
+call :write_question
+"%ComSpec%" /d /v:off /c "for %%a in (1 2 3) do @if %%a==1 (set /p "question_answer=^> ") else if %%a==2 ("%ComSpec%" /d /c exit 0) else (call echo %%time^%%& set question_answer) >"%%temp_typed_answer%%" 2>nul"
+set "question_returned_at=%time%"
+for /f "usebackq skip=1 delims=" %%L in ("%temp_typed_answer%") do set "%%L"
+if not defined question_answer call :enter_was_pressed || goto ask_question
+set "question_refusal="
+exit /b 0
+:ask_question_in_line
+call :write_question
+set /p "question_answer=> "
+set "question_refusal="
+exit /b 0
+
+:write_question
+rem Caller's scope (:ask_question, or the questions /yes-to-all answers):
+rem the question in the plain output: a light rule, the question with its
+rem default, its lines, and the refusal of the last answer just above the
+rem "> ". The empty line before it is left out for the first question,
+rem which follows a notice that ends with one.
+if defined question_asked echo(
+set "question_asked=1"
+set "question_heading=%question_text%"
+if defined question_default set "question_heading=%question_text% (default: %question_default%)"
+call :show RULE_LIGHT
+call :show question_heading
+for /l %%N in (1,1,%question_line_count%) do call :show question_line_%%N
+if defined question_refusal call :show question_refusal
+exit /b 0
+
+:enter_was_pressed
+rem Exit 0 if the empty answer just read was Enter: the child wrote its time
+rem into temp_typed_answer once SET /P had returned, and this script went on
+rem (question_returned_at) within ENTER_MAX_LAG_CENTISECONDS of it. The time
+rem alone doesn't decide: it was written after 1 of 38 Ctrl+C (workshop
+rem fullscreen-1). A time that can't be read as one (an unusual format)
+rem leaves the file's word for it.
 setlocal EnableDelayedExpansion
-set "attempts=0"
+set "question_left_at="
+set /p "question_left_at=" <"!temp_typed_answer!"
+if not defined question_left_at (endlocal & exit /b 1)
+call :clock_centiseconds question_left_at lag_from
+call :clock_centiseconds question_returned_at lag_to
+if not defined lag_from (endlocal & exit /b 0)
+if not defined lag_to (endlocal & exit /b 0)
+set /a "lag=lag_to - lag_from"
+if !lag! lss 0 set /a "lag+=8640000"
+if !lag! geq %ENTER_MAX_LAG_CENTISECONDS% (endlocal & exit /b 1)
+endlocal & exit /b 0
+
+:clock_centiseconds  clockVar  outVar
+rem A time as %time% writes it, as hundredths of a second since midnight;
+rem undefined when it can't be read (:dashboard_read_clock says how the
+rem fields are taken).
+setlocal EnableDelayedExpansion
+set "clock=!%~1: =0!"
+set "centiseconds="
+for /f "tokens=1-4 delims=:.," %%A in ("!clock!") do if not "%%D"=="" set /a "centiseconds=((1%%A %% 100) * 60 + (1%%B %% 100)) * 6000 + (1%%C %% 100) * 100 + (1%%D %% 100)" 2>nul
+endlocal & set "%~2=%centiseconds%"
+exit /b 0
+
+:question_answer_is  word
+rem Exit 0 if the answer typed is this word or number (ignoring case).
+setlocal EnableDelayedExpansion
+if /i "!question_answer!"=="%~1" (endlocal & exit /b 0)
+endlocal & exit /b 1
+
+:word_overlap_refusal
+rem Caller's scope: identify_problem for a source and a destination that
+rem :paths_overlap found to overlap, with the mapped drive if there is one.
+set "identify_problem=Source and destination must not be the same, or inside each other."
+if defined overlap_mapping_note set "identify_problem=%identify_problem% %overlap_mapping_note%"
+exit /b 0
+
+:ask_choice  outVar  validChoices
+rem Ask a question with numbered choices (:ask_question; the caller sets its
+rem text and lines) until the answer is one of the space-separated
+rem validChoices. None is a default: Enter alone is asked again. Exit 1
+rem (with abort_reason) after MAX_PROMPT_ATTEMPTS invalid answers. With
+rem /yes-to-all the first choice answers (2.6.0), echoed as a typed answer
+rem would be.
+set "question_default="
+set "question_refusal="
+if defined argument_yes_to_all goto ask_choice_yes_to_all
+set "choice_attempts=0"
 :ask_choice_loop
-set /a "attempts+=1"
-if !attempts! gtr %MAX_PROMPT_ATTEMPTS% (
-    endlocal
+set /a "choice_attempts+=1"
+if %choice_attempts% gtr %MAX_PROMPT_ATTEMPTS% (
     set "abort_reason=No valid answer after %MAX_PROMPT_ATTEMPTS% attempts (no console input?)."
     exit /b 1
 )
-set "answer="
-rem With /yes-to-all the first choice answers (2.6.0), echoed as a typed
-rem answer would be; the console is asked otherwise, as always.
-if defined argument_yes_to_all for %%C in (%~2) do if not defined answer set "answer=%%C"
-if defined argument_yes_to_all echo ^> !answer! ^(answered by /yes-to-all^)
-if not defined argument_yes_to_all set /p "answer=> "
-set "chosen="
-if defined answer for %%C in (%~2) do if "!answer!"=="%%C" set "chosen=%%C"
-if not defined chosen (
-    echo Invalid input: enter one of %~2
-    goto ask_choice_loop
-)
-endlocal & set "%~1=%chosen%"
+call :ask_question
+for %%C in (%~2) do call :question_answer_is %%C && (set "%~1=%%C" & exit /b 0)
+set "question_refusal=Invalid input: enter one of %~2"
+goto ask_choice_loop
+:ask_choice_yes_to_all
+call :write_question
+set "choice_first="
+for %%C in (%~2) do if not defined choice_first set "choice_first=%%C"
+set "%~1=%choice_first%"
+echo ^> %choice_first% ^(answered by /yes-to-all^)
 exit /b 0
 
-:ask_directory  side  prompt  mustExist  allowDefault
-rem Prompt with "<prompt>: " for a directory until it is valid, and set
-rem <side>_path and <side>_with_backslash. With allowDefault=1,
-rem default_source_path is shown on the line above the prompt and an empty
-rem answer takes it (sets default_source_taken). Anything that isn't a full
+:ask_directory  side  name  mustExist  allowDefault
+rem Ask for a directory (:ask_question; the caller sets its text and lines)
+rem until the answer is a valid one, and set <side>_path and
+rem <side>_with_backslash. name is what a message calls it. With
+rem allowDefault=1, default_source_path is the question's default, and Enter
+rem takes it (sets default_source_taken). Anything that isn't a full
 rem path is refused and asked again. Any character Windows allows in a path
 rem is taken as it is ("%" included, since 2.5.0: no path goes on a child
 rem command line any more). Exit 1 (with abort_reason) after
 rem MAX_PROMPT_ATTEMPTS invalid answers. The option that answers this
-rem prompt (2.6.0): /source for the source prompts, /destination for the
-rem destination prompts and a relocation's new location. Given, it is
-rem taken once in place of the prompt and echoed as the prompt would have
-rem shown it; a refusal then stops the run (no one to ask again).
+rem question (2.6.0): /source for the source, /destination for the
+rem destination and a relocation's new location. Given, it is taken once in
+rem place of the question and echoed; a refusal then stops the run (no one
+rem to ask again).
 set "directory_attempts=0"
 set "default_source_taken="
 set "directory_argument_name="
@@ -8653,6 +8813,8 @@ if /i "%~1"=="destination_given" set "directory_argument_name=argument_destinati
 if /i "%~1"=="destination" set "directory_argument_name=argument_destination"
 if /i "%~1"=="relocate_target" set "directory_argument_name=argument_destination"
 if defined directory_argument_name if not defined %directory_argument_name% set "directory_argument_name="
+set "question_default="
+if "%~4"=="1" set "question_default=%default_source_path%"
 :ask_directory_loop
 set /a "directory_attempts+=1"
 if %directory_attempts% gtr %MAX_PROMPT_ATTEMPTS% (
@@ -8662,52 +8824,53 @@ if %directory_attempts% gtr %MAX_PROMPT_ATTEMPTS% (
 set "normalise_path_input="
 set "default_source_taken="
 if defined directory_argument_name goto ask_directory_from_argument
-if "%~4"=="1" if defined default_source_path (
-    set "msg=Default (the script's directory): %default_source_path%"
-    call :show msg
-)
-set /p "normalise_path_input=%~2: "
-if not defined normalise_path_input if "%~4"=="1" if defined default_source_path (
-    set "normalise_path_input=%default_source_path%"
-    set "default_source_taken=1"
-)
+call :ask_question
+if defined question_answer goto ask_directory_typed
+if not defined question_default goto ask_directory_check
+set "normalise_path_input=%question_default%"
+set "default_source_taken=1"
+goto ask_directory_check
+:ask_directory_typed
+rem On a line of its own, reached only with an answer: on an undefined
+rem variable the substitution would leave its own text. The quotes go here,
+rem so that "&" in a pasted, quoted path stays inside the line's own.
+set "normalise_path_input=%question_answer:"=%"
 goto ask_directory_check
 :ask_directory_from_argument
 call :copy_variable %directory_argument_name% normalise_path_input
-set "msg=%~2 (from the command line): %normalise_path_input%"
+set "msg=%question_text% (from the command line): %normalise_path_input%"
 call :show msg
+set "question_asked=1"
 :ask_directory_check
-rem Every refusal says why and leaves a blank line before the prompt comes
-rem again (owner, 2026-10-20); with the answer from the command line it
-rem stops the run instead.
+rem Every refusal says why (owner, 2026-10-20), above the "> " of the same
+rem question; with the answer from the command line it stops the run.
 call :normalise_path
 if errorlevel 1 (
-    echo Enter a full path: a drive letter and directory, or a UNC path.
-    echo.
-    if defined directory_argument_name set "abort_reason=The %~2 given on the command line isn't a full path." & if defined directory_argument_name exit /b 1
-    goto ask_directory_loop
+    set "question_refusal=Invalid input: enter a full path: a drive letter and directory, or a UNC path"
+    set "directory_problem=isn't a full path"
+    goto ask_directory_refused
 )
 set "answer_is_directory="
 call :is_directory normalise_path_result && set "answer_is_directory=1"
 if exist "%normalise_path_result%" if not defined answer_is_directory (
-    echo That is a file, not a directory.
-    echo.
-    if defined directory_argument_name set "abort_reason=The %~2 given on the command line is a file, not a directory." & if defined directory_argument_name exit /b 1
-    goto ask_directory_loop
+    set "question_refusal=Invalid input: that is a file, not a directory"
+    set "directory_problem=is a file, not a directory"
+    goto ask_directory_refused
 )
 if "%~3"=="1" if not defined answer_is_directory (
-    echo Directory not found.
-    if defined is_elevated if "%normalise_path_result:~1,1%"==":" if not exist "%normalise_path_result:~0,2%\" (
-        echo As administrator, drive letters mapped in your normal session are not
-        echo   visible. For a network share, enter its UNC path: \\server\share\...
-    )
-    echo.
-    if defined directory_argument_name set "abort_reason=The %~2 given on the command line was not found." & if defined directory_argument_name exit /b 1
-    goto ask_directory_loop
+    set "question_refusal=Invalid input: directory not found"
+    set "directory_problem=was not found"
+    if defined is_elevated if "%normalise_path_result:~1,1%"==":" if not exist "%normalise_path_result:~0,2%\" set "question_refusal=Invalid input: directory not found. As administrator, drive letters mapped in your normal session are not visible. For a network share, enter its UNC path: \\server\share\..."
+    goto ask_directory_refused
 )
 set "%~1_path=%normalise_path_result%"
 set "%~1_with_backslash=%normalise_path_with_backslash%"
 exit /b 0
+:ask_directory_refused
+if not defined directory_argument_name goto ask_directory_loop
+call :show question_refusal
+set "abort_reason=The %~2 given on the command line %directory_problem%."
+exit /b 1
 
 :count_rejected_answer  counterVar  what
 rem Count an answer that :ask_directory accepted but the caller then rejected
@@ -9288,9 +9451,10 @@ endlocal & exit /b 0
 :colour_for_console  lineVar
 rem Caller's scope, delayed expansion on (:emit_line). Colour the status
 rem words of a console line (COLOUR_* in CONFIG): the verdict bold, PASS
-rem green, WARN and NOT RUN yellow, FAIL red, an [INFO] tag cyan. The words
-rem themselves stay. Only where the layout puts a status, so the same words
-rem in an evidence name ("[FAIL] x.txt", "PASSPORT.pdf") stay plain: a
+rem green, WARN yellow, FAIL red, an [INFO] tag cyan; NOT RUN has no
+rem colour. The words themselves stay. Only where the layout puts a status,
+rem so the same words in an evidence name ("[FAIL] x.txt", "PASSPORT.pdf")
+rem stay plain: a
 rem [FAIL], [WARN] or [INFO] tag starting the line (column 1, or 3 and 5
 rem in the Warnings and Failures lists), the verdict of the RESULT line,
 rem the status starting a
@@ -9313,12 +9477,12 @@ if "!colour_line:~0,10!"=="  RESULT: " (
     set "%~1=!%~1:RESULT: PASS=RESULT: %coloured_verdict_pass%!"
     set "%~1=!%~1:RESULT: FAIL=RESULT: %coloured_verdict_fail%!"
     set "%~1=!%~1:RESULT: UNVERIFIED=RESULT: %coloured_verdict_unverified%!"
+    set "%~1=!%~1:RESULT: STOPPED=RESULT: %coloured_verdict_stopped%!"
 )
 if "!colour_line:~0,6!"=="    |-" if "!colour_line:~26,2!"==": " (
     if "!colour_line:~28,4!"=="PASS" set "%~1=!colour_line:~0,28!%coloured_pass%!colour_line:~32!"
     if "!colour_line:~28,4!"=="FAIL" set "%~1=!colour_line:~0,28!%coloured_fail%!colour_line:~32!"
     if "!colour_line:~28,4!"=="WARN" set "%~1=!colour_line:~0,28!%coloured_warn%!colour_line:~32!"
-    if "!colour_line:~28,7!"=="NOT RUN" set "%~1=!colour_line:~0,28!%coloured_not_run%!colour_line:~35!"
 )
 set "colour_field_value_line="
 if "!colour_line:~0,2!"=="  " if "!colour_line:~22,2!"==": " set "colour_field_value_line=1"
@@ -9327,15 +9491,16 @@ if defined colour_field_value_line (
     if "!colour_line:~24,5!"=="PASS:" set "%~1=!colour_line:~0,24!%coloured_pass%!colour_line:~28!"
     if "!colour_line:~24,5!"=="FAIL:" set "%~1=!colour_line:~0,24!%coloured_fail%!colour_line:~28!"
     if "!colour_line:~24,5!"=="WARN:" set "%~1=!colour_line:~0,24!%coloured_warn%!colour_line:~28!"
-    if "!colour_line:~24,8!"=="NOT RUN:" set "%~1=!colour_line:~0,24!%coloured_not_run%!colour_line:~31!"
 )
 exit /b 0
 
 :write_result_block  target
 rem The run's result block (shared rule: scannable output): between two
-rem heavy rules, the verdict, then each check in the order it ran, and the
-rem warning and failure counts; a check that didn't pass names the section
-rem and list that explain it. A wrapped value keeps the tree's "|" in column
+rem heavy rules, the verdict with what it covers (:describe_coverage), then
+rem each check in the order it ran, the warning and failure counts, and
+rem when the run finished (end_utc_iso, the Summary's); a check that didn't
+rem pass names the section and list that explain it. A wrapped value
+rem keeps the tree's "|" in column
 rem 5 and continues from column 30. target: log (the copy sealed with the
 rem log), console (the last thing on screen; in a forensic run, after the
 rem record's write-back, with a row for it and a verdict that includes it,
@@ -9344,18 +9509,18 @@ rem console's form into emit_line_file_path: the watchdog's end-state
 rem file, 2.8.0).
 setlocal
 set "block_target=%~1"
-set "block_overall=%result_overall%"
-if not "%block_target%"=="log" if "%run_mode%"=="forensic" set "block_overall=%final_result_overall%"
+set "block_verdict=%verdict%"
+if not "%block_target%"=="log" if "%run_mode%"=="forensic" set "block_verdict=%final_verdict%"
+call :describe_coverage %block_verdict% %block_target%
 set "block_line=" & call :emit_line block_line %block_target%
 set "block_line=%RULE_HEAVY%" & call :emit_line block_line %block_target%
-set "block_line=  RESULT: %block_overall%" & call :emit_line block_line %block_target%
+call :write_result_line %block_verdict% result_coverage %block_target%
 if "%run_mode%"=="forensic" call :write_check_row "Script" result_script %block_target%
 call :write_check_row "Copy" result_copy %block_target%
 call :write_check_row "Metadata" result_metadata %block_target%
 if "%run_mode%"=="forensic" call :write_check_row "Run records" result_run_records %block_target%
 call :write_check_row "Hash (SHA-256)" result_hash %block_target% result_hash_detail
 if not "%block_target%"=="log" if "%run_mode%"=="forensic" call :write_check_row "Record written" result_record_written %block_target%
-set "block_line=" & call :emit_line block_line %block_target%
 call :count_summary_list warnings block_warning_count
 call :count_summary_list failures block_failure_count
 set "block_warnings=%block_warning_count%"
@@ -9371,8 +9536,90 @@ if not "%block_target%"=="log" if "%run_mode%"=="forensic" if "%dashboard_mode%"
 set "block_line=  Warnings: %block_warnings%, Failures: %block_failures% (%block_lists_place%)"
 if %block_warning_count% equ 0 if %block_failure_count% equ 0 set "block_line=  Warnings: none, Failures: none"
 call :emit_line block_line %block_target%
+call :write_finished_line %block_target%
 set "block_line=%RULE_HEAVY%" & call :emit_line block_line %block_target%
 endlocal & exit /b 0
+
+:write_result_line  verdict  coverageVar  target
+rem "  RESULT: <VERDICT> - <what it covers> (exit code <n>)"; a long one
+rem continues one column right of the verdict.
+setlocal EnableDelayedExpansion
+set "result_line=  RESULT: %~1 - !%~2! (exit code !exit_code!)"
+set "result_line_continuation=!BLANKS:~0,11!"
+call :emit_wrapped result_line 10 result_line_continuation %~3
+endlocal & exit /b 0
+
+:describe_coverage  verdict  target
+rem Caller's scope (:write_result_block): what the verdict covers, in a few
+rem words (result_coverage); the Summary's sentence (:describe_meaning) says
+rem it in full. A FAIL names each check that failed, by :work_out_result's
+rem conditions and, outside the sealed log, the record's writing.
+set "result_coverage=copied, nothing verified"
+if "%~1"=="UNVERIFIED" exit /b 0
+if "%~1"=="FAIL" goto describe_coverage_failed
+set "result_coverage=every file matches the reference record"
+if "%run_kind%"=="check" set "result_coverage=the set matches its reference record"
+if "%run_kind%"=="relocate" set "result_coverage=the moved set matches its reference record"
+if "%run_mode%"=="nonforensic" set "result_coverage=every file has the same SHA-256 as its source"
+exit /b 0
+:describe_coverage_failed
+set "failed_checks="
+if "%script_status%"=="FAIL" set "failed_checks=, Script"
+if not "%copy_status%"=="PASS" if not "%copy_status%"=="NONE" set "failed_checks=%failed_checks%, Copy"
+if defined verification_ran if not "%metadata_status%"=="PASS" if not "%metadata_status%"=="NONE" set "failed_checks=%failed_checks%, Metadata"
+if "%run_records_status%"=="FAIL" set "failed_checks=%failed_checks%, Run records"
+if defined verification_ran if not "%hash_status%"=="PASS" set "failed_checks=%failed_checks%, Hash (SHA-256)"
+if not "%~2"=="log" if "%run_mode%"=="forensic" if not "%result_record_written:~0,4%"=="PASS" set "failed_checks=%failed_checks%, Record written"
+set "result_coverage=not passed: %failed_checks:~2%"
+exit /b 0
+
+:write_finished_line  target
+rem "  Finished: <end_utc_iso>, after <h>:<mm>:<ss>": from the run's start
+rem (start_utc_iso, taken once the questions are answered); without the
+rem duration when either time isn't known.
+setlocal
+call :elapsed_text start_utc_iso end_utc_iso finished_elapsed
+set "finished_line=  Finished: %end_utc_iso%"
+if "%end_utc_iso%"=="unknown" set "finished_line=  Finished: unknown (no UTC time source worked)"
+if defined finished_elapsed set "finished_line=%finished_line%, after %finished_elapsed%"
+call :emit_line finished_line %~1
+endlocal & exit /b 0
+
+:elapsed_text  fromIsoVar  toIsoVar  outVar
+rem The time between two UTC times (YYYY-MM-DDThh:mm:ssZ) as <h>:<mm>:<ss>;
+rem undefined when either isn't one, or the clock went back in between. Over
+rem 20,000 days would overflow SET /A: none either.
+setlocal EnableDelayedExpansion
+set "elapsed="
+call :split_utc_iso %~1 from || goto elapsed_text_done
+call :split_utc_iso %~2 to || goto elapsed_text_done
+set /a "elapsed_days=to_day - from_day"
+if !elapsed_days! lss 0 goto elapsed_text_done
+if !elapsed_days! gtr 20000 goto elapsed_text_done
+set /a "elapsed_seconds=elapsed_days * 86400 + to_second - from_second"
+if !elapsed_seconds! lss 0 goto elapsed_text_done
+set /a "elapsed_hours=elapsed_seconds / 3600, elapsed_minutes=elapsed_seconds / 60 %% 60 + 100, elapsed_rest=elapsed_seconds %% 60 + 100"
+set "elapsed=!elapsed_hours!:!elapsed_minutes:~1!:!elapsed_rest:~1!"
+:elapsed_text_done
+endlocal & set "%~3=%elapsed%"
+exit /b 0
+
+:split_utc_iso  isoVar  prefix
+rem A UTC time (YYYY-MM-DDThh:mm:ssZ) into <prefix>_day, a day number, and
+rem <prefix>_second, the second of that day. Exit 1 when it isn't one. The
+rem day number is :add_minutes_to_digits' days_from_civil (its names).
+setlocal EnableDelayedExpansion
+set "iso=!%~1!"
+if not defined iso (endlocal & exit /b 1)
+if not "!iso:~4,1!!iso:~7,1!!iso:~10,1!!iso:~13,1!!iso:~16,1!!iso:~19!"=="--T::Z" (endlocal & exit /b 1)
+set /a "yy=1!iso:~0,4! - 10000, mo=1!iso:~5,2! - 100, d=1!iso:~8,2! - 100"
+if !mo! leq 2 set /a "yy-=1"
+if !mo! gtr 2 (set /a "mp=mo - 3") else set /a "mp=mo + 9"
+set /a "era=yy / 400, yoe=yy - era * 400, doy=(153 * mp + 2) / 5 + d - 1"
+set /a "day=era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy"
+set /a "second=(1!iso:~11,2! - 100) * 3600 + (1!iso:~14,2! - 100) * 60 + 1!iso:~17,2! - 100"
+endlocal & set "%~2_day=%day%" & set "%~2_second=%second%"
+exit /b 0
 
 :write_check_row  label  valueVar  target  [detailPrefix]
 rem One check in the result block: "    |-label : value" (labels 20 wide, the
@@ -9610,6 +9857,7 @@ set "temp_directory_probe_count=%temp_directory_probe%.count"
 set "temp_directory_probe_tail=%temp_directory_probe%.tail"
 set "temp_update_check=%temp_dir%\%TOOL_NAME%_update_check_%RANDOM%.tmp"
 set "temp_update_check_done=%temp_update_check%.done"
+set "temp_typed_answer=%temp_dir%\%TOOL_NAME%_typed_answer_%RANDOM%.tmp"
 exit /b 0
 
 :is_volume_root  pathVar
@@ -9664,7 +9912,7 @@ exit /b 0
 :cleanup_temp
 rem Delete this run's temporary files; a failed delete never stops the run.
 setlocal EnableDelayedExpansion
-for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_listing_numbered temp_listing_line temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_update_check temp_update_check_done temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_summary_warnings temp_summary_failures temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_watch_lock temp_dashboard_watch_end temp_dashboard_watch_done temp_dashboard_closing temp_dashboard_closing_raw temp_copy_pass_listing temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing temp_summary_warnings_wrapped temp_summary_failures_wrapped plain_hash_csv_source plain_hash_csv_destination) do (
+for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_listing_numbered temp_listing_line temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_update_check temp_update_check_done temp_typed_answer temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_summary_warnings temp_summary_failures temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_watch_lock temp_dashboard_watch_end temp_dashboard_watch_done temp_dashboard_closing temp_dashboard_closing_raw temp_copy_pass_listing temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing temp_summary_warnings_wrapped temp_summary_failures_wrapped plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 rem The staging directories go only if empty: if they still hold records,
@@ -9679,27 +9927,77 @@ endlocal & exit /b 0
 :abort
 rem Stop before anything is copied. No run record is written: an aborted run
 rem leaves nothing in the destination. Its log, if one was started, stays in
-rem TEMP and its path is shown. The reason is shown once, in a result block
-rem (shared rule: scannable output), in the log too if there is one; a log
-rem stopped before its header gets the fields known so far
-rem (:write_abort_header).
+rem TEMP and its path is shown. The reason is shown once, in a STOPPED block
+rem (:write_stopped_block), in the log too if there is one; a log stopped
+rem before its header gets the fields known so far (:write_abort_header).
+rem Reached with goto alone; :end_run ends the run, and needs input_state
+rem even when the run stopped before MAIN set it.
 call :dashboard_stop
 if defined log_ready if not defined header_written call :write_abort_header
 set "abort_target=console"
 if defined log_ready set "abort_target=both"
-set "block_line=" & call :emit_line block_line %abort_target%
-set "block_line=%RULE_HEAVY%" & call :emit_line block_line %abort_target%
-set "block_line=  RESULT: FAIL (exit code %EXIT_CODE_FAIL%)" & call :emit_line block_line %abort_target%
-call :write_check_row "Run aborted" abort_reason %abort_target%
-set "block_line=%RULE_HEAVY%" & call :emit_line block_line %abort_target%
+set "exit_code=%EXIT_CODE_FAIL%"
+call :get_utc_now
+set "end_utc_iso=%utc_iso%"
+call :write_stopped_block %abort_target%
 if defined log_ready (
-    set "msg=The log of this aborted run is kept here: %log_staged_path%"
+    set "msg=The log of this stopped run is kept here: %log_staged_path%"
     call :show msg
 )
-call :cleanup_temp
-call :restore_console_code_page
-if not defined argument_nopause pause
-exit /b %EXIT_CODE_FAIL%
+if not defined input_state call :read_input_state
+goto :end_run
+
+:choose_closing_wait
+rem closing_wait (:end_run): none with /nopause, with redirected input (no
+rem one to press a key), after the live display's own pause, or from an
+rem open Command Prompt, which stays when the run ends: a cmd that was
+rem started to run this file alone has /c on its command line. PowerShell
+rem starts it that way too and can't be told from a double-click, so it
+rem waits. "any key" (a plain PAUSE) where the input's kind isn't known:
+rem the loop would spin on redirected input. Otherwise ctrl+c.
+set "closing_wait=none"
+if defined argument_nopause exit /b 0
+if defined dashboard_paused exit /b 0
+if "%input_state%"=="redirected" exit /b 0
+call :is_open_command_prompt && exit /b 0
+set "closing_wait=ctrl+c"
+if not "%input_state%"=="console" set "closing_wait=any key"
+exit /b 0
+
+:is_open_command_prompt
+rem Exit 0 if the cmd running this file has no /c on its command line.
+setlocal EnableDelayedExpansion
+set "cmd_start_line=!cmdcmdline!"
+if "!cmd_start_line:/c=!"=="!cmd_start_line!" (endlocal & exit /b 0)
+endlocal & exit /b 1
+
+:write_stopped_block  target
+rem The result block of a run stopped before its work (:abort): what was not
+rem done, why, a row for each check (only the Script check can have run: it
+rem comes before the copy), and when it stopped. A Script row's pointers
+rem to sections this run never wrote are left out.
+setlocal
+set "stopped_what=nothing was copied"
+if "%run_kind%"=="check" set "stopped_what=nothing was verified or recorded"
+if "%run_kind%"=="relocate" set "stopped_what=the set was not moved, nothing was verified"
+if defined stopped_coverage set "stopped_what=%stopped_coverage%"
+set "stopped_not_run=NOT RUN"
+set "stopped_script=NOT RUN"
+if defined script_check_ran set "stopped_script=%result_script: (see Warnings)=%"
+if defined script_check_ran set "stopped_script=%stopped_script: (see Script above, and Failures)=%"
+set "block_line=" & call :emit_line block_line %~1
+set "block_line=%RULE_HEAVY%" & call :emit_line block_line %~1
+call :write_result_line STOPPED stopped_what %~1
+call :write_check_row "Reason" abort_reason %~1
+if not "%run_mode%"=="nonforensic" call :write_check_row "Script" stopped_script %~1
+call :write_check_row "Copy" stopped_not_run %~1
+call :write_check_row "Metadata" stopped_not_run %~1
+if not "%run_mode%"=="nonforensic" call :write_check_row "Run records" stopped_not_run %~1
+call :write_check_row "Hash (SHA-256)" stopped_not_run %~1
+if not "%run_mode%"=="nonforensic" call :write_check_row "Record written" stopped_not_run %~1
+call :write_finished_line %~1
+set "block_line=%RULE_HEAVY%" & call :emit_line block_line %~1
+endlocal & exit /b 0
 
 rem -- Live display (the dashboard) -------------------------------------------
 rem Console only; forensic runs, and non-forensic runs since 2.7.0 (the
