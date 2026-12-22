@@ -74,7 +74,7 @@ rem ============================== CONFIG =====================================
 
 rem Version: plain MAJOR.MINOR.PATCH only (the script check compares them).
 set "TOOL_NAME=evidence-robocopy"
-set "TOOL_VERSION=2.9.4"
+set "TOOL_VERSION=2.10.0"
 rem The project's name (owner, 2026-11-15) and its tagline, for a person
 rem to read: the banner (its art and its Script line) and the help's
 rem first line. TOOL_NAME names this script wherever a record or a temporary
@@ -134,7 +134,9 @@ rem PassiveMode; the registry and Group Policy methods
 rem DisableRealtimeMonitoring and DisableOnAccessProtection). With Tamper
 rem Protection on, Defender ignores the Policies keys, so a policy row
 rem counts only when DEFENDER_TAMPER_VALUE in DEFENDER_TAMPER_KEY reads one
-rem of DEFENDER_TAMPER_OFF_DATA (4: off; 5: on). Fields:
+rem of DEFENDER_TAMPER_OFF_DATA (4: off; on reads 5, or 1: round 15.18). A
+rem policy takes effect only once Defender has started again: until then a
+rem new one silences the warning while protection is still on. Fields:
 rem   DEFENDER_OFF_<row>_KEY     the registry key
 rem   DEFENDER_OFF_<row>_VALUE   the value that turns protection off at 0x1
 rem   DEFENDER_OFF_<row>_POLICY  yes for a Policies key
@@ -556,13 +558,13 @@ set "FILESYSTEM_FILE_LIMIT_FAT=2147483648"
 set "FILESYSTEM_FILE_LIMIT_FAT_TEXT=2 GiB"
 rem Free space before the copy (2.8.0; owner): the bytes the passes will
 rem copy, plus one part in 10^FREE_SPACE_MARGIN_DROP_DIGITS of them (2: one
-rem hundredth) and FREE_SPACE_MARGIN_MB for the run record and the file
+rem hundredth) and FREE_SPACE_MARGIN_MIB for the run record and the file
 rem system's slack, must be free on the destination volume, or the run
 rem stops before copying. The numbers are digit strings, added and compared
 rem as such (:add_decimal_strings, :compare_decimal_strings): cmd's
 rem arithmetic is 32-bit.
 set "FREE_SPACE_MARGIN_DROP_DIGITS=2"
-set "FREE_SPACE_MARGIN_MB=64"
+set "FREE_SPACE_MARGIN_MIB=64"
 
 rem Invalid answers allowed per prompt before the run aborts. Stops an endless
 rem loop when there is no console input (e.g. input redirected or closed).
@@ -1070,13 +1072,20 @@ echo   by whatever path, is refused. A destination that is the source's set
 echo   directory under another path (a mapped drive letter and its share, a
 echo   share under two names, a subst drive) is refused too: a probe file
 echo   created in the destination set directory is looked for through the
-echo   source's path. A drive letter mapped to a share is a network share:
-echo   times are compared to 2 s, and the log header names the share.
+echo   source's path. Refused too: a destination inside raw evidence under
+echo   another path (the file IDs of the directories above it are compared
+echo   with the source's), or reached through a junction or a symbolic link;
+echo   raw evidence given as such a link; and an evidence directory in the
+echo   destination that is a junction, a symbolic link or a mounted volume.
+echo   A drive letter mapped to a share is a network share: times are
+echo   compared to 2 s, and the log header names the share.
 echo.
 echo /check: verifies a set in place, without copying: the SOURCE prompt only
 echo   (a set directory, or its evidence directory); every file against the
 echo   reference record, the run records against their seals and the history;
 echo   a run record and a history row are written into the set (confirmed).
+echo   A set whose evidence directory is a junction, a symbolic link or a
+echo   mounted volume is refused, by /relocate too; a copy from it warns.
 echo /relocate: moves a set to a new location on the same volume (a rename,
 echo   nothing copied), confirmed; then verifies it there as /check does and
 echo   records the move in its run record, so later copies don't warn that it
@@ -1243,6 +1252,8 @@ set "log_ready="
 set "log_sealed="
 set "exit_code=%EXIT_CODE_FAIL%"
 set "result_script_copy=not attempted"
+set "source_link_warning="
+set "source_containment_warning="
 set "staging_dir="
 set "staging_dir_missing="
 set "staged_relocation_path="
@@ -1673,6 +1684,13 @@ set "latest_release_text=not checked: github.com didn't answer within %UPDATE_CH
 set "latest_release_warning=Update check: github.com didn't answer within %UPDATE_CHECK_WAIT_SECONDS% s (offline, a proxy, or a slow link), so whether a newer release of this script exists isn't known."
 exit /b 0
 
+:read_version_from_release_tag
+rem Caller's scope (:read_latest_release_answer), latest_release_tag
+rem defined: what follows its "v" into latest_release_version. On a line
+rem not reached otherwise, as in :read_clock_sync_age.
+if "%latest_release_tag:~0,1%"=="v" set "latest_release_version=%latest_release_tag:~1%"
+exit /b 0
+
 :read_latest_release_answer
 rem The update check's answer: github.com's reply in temp_update_check
 rem ("<HTTP code> <redirect URL>", curl's -w output) and curl's exit code in
@@ -1692,7 +1710,7 @@ if not "%latest_release_curl_exit%"=="0" (
 )
 rem The tag is the last part of the redirect's URL ("v2.4.0").
 if "%latest_release_http_code%"=="302" if defined latest_release_location for %%P in ("%latest_release_location%") do set "latest_release_tag=%%~nxP"
-if defined latest_release_tag if "%latest_release_tag:~0,1%"=="v" set "latest_release_version=%latest_release_tag:~1%"
+if defined latest_release_tag call :read_version_from_release_tag
 if defined latest_release_version call :parse_version latest_release_version latest_release || set "latest_release_version="
 if not defined latest_release_version (
     set "latest_release_tag="
@@ -1965,17 +1983,34 @@ rem Caller's scope (:ask_source_set), after the set rules accepted the
 rem answer: a check or a relocation takes a set (S1, S2 or S3), never raw
 rem evidence (nothing to verify against; a first copy makes the record); a
 rem relocation never takes the set this script runs from (cmd reads this
-rem file as it goes: moving the set would move the file being read). Sets
-rem identify_problem and exits 1 otherwise.
-if "%run_kind%"=="copy" exit /b 0
+rem file as it goes: moving the set would move the file being read).
+rem A set whose evidence directory is a reparse point holds only the link
+rem (2.10.0; the owner, 2026-12-22): a check or a relocation would verify
+rem its target, outside the set, and pass, so it is refused; a copy reads
+rem through it into a real directory, so it goes on, with a warning
+rem (source_link_warning, listed by :check_environment). Sets
+rem identify_problem and exits 1 on a refusal.
+set "source_link_warning="
+set "evidence_link_state=none"
+if defined source_set_path call :inspect_evidence_link source_path
+if "%run_kind%"=="copy" goto accept_source_for_run_kind_copy
 if not defined source_set_path (
     set "identify_problem=%run_kind_switch% takes a set (its set directory, or its evidence directory): this is raw evidence (no custody files here or in the directory above), with no record to verify against. A first copy makes one."
     exit /b 1
 )
+if not "%evidence_link_state%"=="none" goto accept_source_for_run_kind_linked
 if not "%run_kind%"=="relocate" exit /b 0
 call :script_is_inside_set || exit /b 0
 set "identify_problem=/relocate can't move the set this script runs from (%script_dir%): run a copy of the script from somewhere else."
 exit /b 1
+:accept_source_for_run_kind_linked
+set "identify_problem=The evidence directory in the set (%source_path%) is a reparse point (a junction, a symbolic link or a mounted volume): the evidence would be verified at its target, outside the set. %run_kind_switch% refuses it."
+if "%evidence_link_state%"=="unread" set "identify_problem=Whether the evidence directory in the set (%source_path%) is a reparse point couldn't be told: its attributes couldn't be read. %run_kind_switch% refuses it."
+exit /b 1
+:accept_source_for_run_kind_copy
+if "%evidence_link_state%"=="linked" set "source_link_warning=The evidence directory in the source set (%source_path%) is a reparse point (a junction, a symbolic link or a mounted volume): the source set holds only the link, and the evidence is copied from its target."
+if "%evidence_link_state%"=="unread" set "source_link_warning=Whether the evidence directory in the source set (%source_path%) is a reparse point couldn't be told: its attributes couldn't be read."
+exit /b 0
 
 :script_is_inside_set
 rem Exit 0 if this script's directory is the source set directory or inside
@@ -2225,6 +2260,8 @@ rem Caller's scope. Apply rules S1-S4 to source_given_path (typed, or the
 rem script's directory taken with Enter). On a problem, set identify_problem
 rem and exit 1.
 set "identify_problem="
+set "source_link_kind=none"
+set "source_identity_path="
 set "source_set_path="
 set "source_set_with_backslash="
 set "given_holds_custody_files="
@@ -2246,6 +2283,7 @@ if defined parent_holds_custody_files goto identify_source_set_rule_s3
 rem S4: no custody files here or above: raw evidence, a first copy.
 set "source_path=%source_given_path%"
 set "source_with_backslash=%source_given_with_backslash%"
+call :refuse_linked_raw_source || exit /b 1
 call :name_directory_for_copy source_path evidence_directory_name
 set "set_directory_name=%evidence_directory_name%"
 set "source_set_rule=S4: raw evidence (no custody files here or in the directory above): a first copy"
@@ -2324,8 +2362,10 @@ set "overlap_first_with_backslash=%source_with_backslash%"
 if defined source_set_with_backslash set "overlap_first_with_backslash=%source_set_with_backslash%"
 set "overlap_second_with_backslash=%destination_set_with_backslash%"
 call :paths_overlap && goto ask_destination_set_overlap
+rem A set whose evidence directory is a link isn't offered the move:
+rem /relocate refuses it (:accept_source_for_run_kind).
 if "%destination_was_empty%"=="1" (
-    call :offer_relocation_instead_of_copy || exit /b 1
+    if not defined source_link_warning call :offer_relocation_instead_of_copy || exit /b 1
     goto ask_destination_set_probe
 )
 echo.
@@ -2690,7 +2730,43 @@ set "destination_candidate_with_backslash=%destination_parent_with_backslash%"
 
 :identify_destination_set_state
 call :check_destination_set_state || exit /b 1
+call :refuse_linked_evidence_directory || exit /b 1
 call :refuse_destination_below_evidence_name || exit /b 1
+call :refuse_destination_inside_source_by_file_id || exit /b 1
+exit /b 0
+
+:refuse_linked_evidence_directory
+rem Caller's scope (:identify_destination_set, destination_path set by
+rem :set_destination_set). The evidence directory in the destination must be
+rem a directory of the set: with a junction, a symbolic link or a mounted
+rem volume in its place, robocopy and the hashing followed it, so the
+rem evidence was written to and verified at its target, outside the set,
+rem and the run passed (round 15.17). Read before anything is written
+rem (:inspect_evidence_link); a state that can't be read refuses it too.
+rem Sets identify_problem and exits 1 on a refusal.
+call :inspect_evidence_link destination_path
+if "%evidence_link_state%"=="none" exit /b 0
+set "identify_problem=%destination_layout_rule_id%: the evidence directory in the destination (%destination_path%) is a reparse point (a junction, a symbolic link or a mounted volume): the evidence would be written to and verified at its target, outside the set. It is refused."
+if "%evidence_link_state%"=="unread" set "identify_problem=%destination_layout_rule_id%: whether the evidence directory in the destination (%destination_path%) is a reparse point couldn't be told: its attributes couldn't be read. It is refused."
+exit /b 1
+
+:inspect_evidence_link  pathVar
+rem Caller's scope: is a set's evidence directory a reparse point? Into
+rem evidence_link_state: linked, by the "l" at position 9 of its attributes
+rem (as :check_listed_link reads a link), unread (it exists and its
+rem attributes can't be read) or none (no reparse point, or no directory).
+setlocal DisableDelayedExpansion
+set "evidence_link_state=none"
+call :copy_variable %~1 evidence_link_path
+set "evidence_link_attributes="
+for %%A in ("%evidence_link_path%") do set "evidence_link_attributes=%%~aA"
+if not defined evidence_link_attributes goto inspect_evidence_link_unread
+if "%evidence_link_attributes:~8,1%"=="l" set "evidence_link_state=linked"
+goto inspect_evidence_link_done
+:inspect_evidence_link_unread
+call :is_directory evidence_link_path && set "evidence_link_state=unread"
+:inspect_evidence_link_done
+endlocal & set "evidence_link_state=%evidence_link_state%"
 exit /b 0
 
 :refuse_destination_below_evidence_name
@@ -2700,8 +2776,9 @@ rem above it for :refuse_directory_inside_set to find, so a destination
 rem inside raw evidence under another path for it (the share by its
 rem address and by its name, a subst drive) was taken as a new set and the
 rem copy ran into the source (round 15.9). The evidence directory's name
-rem is the one identity a raw source has (the owner, 2026-10-28: the name,
-rem not file IDs): a directory of that name above the destination set
+rem is one identity a raw source has (the owner, 2026-10-28; its file ID is
+rem the other: :refuse_destination_inside_source_by_file_id, called next):
+rem a directory of that name above the destination set
 rem directory (its parent and up) refuses the destination; one that only
 rem shares the name is refused too, the reason given. The set directory
 rem itself isn't compared: D4 names a first copy's set directory after the
@@ -2731,7 +2808,8 @@ set "identify_problem=%destination_layout_rule_id%: the destination set director
 exit /b 1
 
 :inspect_next_name_ancestor
-rem Caller's scope (:refuse_destination_below_evidence_name): one level up
+rem Caller's scope (:refuse_destination_below_evidence_name, and
+rem :compare_next_ancestor_with_source for the walk alone): one level up
 rem from below_name_path, compared by name with the evidence directory (as
 rem Windows compares names, case aside). At the root (the parent is the
 rem path itself) the walk is done; where no parent can be worked out it is
@@ -2750,6 +2828,291 @@ for %%A in ("%below_name_path%") do set "below_name_component=%%~nxA"
 if /i not "%below_name_component%"=="%evidence_directory_name%" exit /b 0
 set "below_name_found=%below_name_path%"
 set "below_name_walk_done=1"
+exit /b 0
+
+:refuse_destination_inside_source_by_file_id
+rem Caller's scope (:identify_destination_set, after the name rule above
+rem let the destination through). A route on which the source directory
+rem goes by another name (a subst letter or a share that starts at it)
+rem shows no name to match, and the copy ran into the source by each
+rem (round 15.17). So a raw source's file ID is compared
+rem with that of the destination set directory, once it exists, and of
+rem each directory above it (2.10.0; the owner, 2026-12-22). It is the same
+rem by every route to one directory (round 15.10), but IDs repeat across
+rem volumes: on a match the volume serial numbers decide
+rem (:compare_with_source_file_id). A match is refused, and so is one
+rem whose serial can't be told. A junction or a symbolic link on the way is
+rem refused too: its ID is the link's own, and what is above its target
+rem isn't seen from this path (workshop fullscreen-2; in round 15.17 a copy
+rem ran into the source through one). A link as the source is refused where
+rem the source is settled (:refuse_linked_raw_source). An ID that can't be
+rem read is a warning (source_containment_warning, listed by
+rem :check_environment). A volume mounted at a folder, on the way or as the
+rem source, is read by its own name, \\?\Volume{GUID}\: the folder's ID
+rem isn't the volume root's. It only reads. Not seen: a share or a letter
+rem that starts below the source directory, whose path never passes it. The
+rem walk is the name rule's (:inspect_next_name_ancestor), which has just
+rem shown that it reaches the root. Sets identify_problem and exits 1 on a
+rem refusal. Working variables inside_source_*.
+set "source_containment_warning="
+if defined source_set_path exit /b 0
+if not "%run_kind%"=="copy" exit /b 0
+set "inside_source_unread_path="
+call :read_file_id source_identity_path inside_source_source_id
+if not defined inside_source_source_id set "inside_source_unread_path=%source_path%"
+set "inside_source_found="
+set "inside_source_outcome=none"
+set "below_name_path=%destination_candidate_path%"
+set "below_name_walk_done="
+call :is_directory destination_candidate_with_backslash && call :compare_with_source_file_id
+for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined below_name_walk_done if not defined inside_source_found call :compare_next_ancestor_with_source
+if "%inside_source_outcome%"=="link" goto refuse_destination_inside_source_by_file_id_link
+if "%inside_source_outcome%"=="unread link" goto refuse_destination_inside_source_by_file_id_unread_link
+if "%inside_source_outcome%"=="same" goto refuse_destination_inside_source_by_file_id_same
+if "%inside_source_outcome%"=="unknown" goto refuse_destination_inside_source_by_file_id_unknown
+if not defined inside_source_unread_path exit /b 0
+set "source_containment_warning=Whether the destination is inside the source under another path couldn't be fully checked: the file ID of %inside_source_unread_path% couldn't be read. The directories' names were compared."
+exit /b 0
+:refuse_destination_inside_source_by_file_id_same
+set "identify_problem=%destination_layout_rule_id%: the destination set directory (%destination_candidate_path%) is inside the source, or is the source, under another path: %inside_source_found% has the file ID and the volume serial number of %source_path%. Nothing is written into evidence. Give a location outside it."
+exit /b 1
+:refuse_destination_inside_source_by_file_id_unknown
+set "identify_problem=%destination_layout_rule_id%: whether the destination set directory (%destination_candidate_path%) is inside the source under another path couldn't be told: %inside_source_found% has the file ID of %source_path%, and whether they are on one volume couldn't be told from its serial number. Nothing is written into evidence: it is refused."
+exit /b 1
+:refuse_destination_inside_source_by_file_id_link
+set "identify_problem=%destination_layout_rule_id%: whether the destination set directory (%destination_candidate_path%) is inside the source couldn't be told: %inside_source_found% is a junction or a symbolic link, and the directories above its target can't be compared with the source. Nothing is written into evidence: it is refused. Give the directory's own path, not one through the link."
+exit /b 1
+:refuse_destination_inside_source_by_file_id_unread_link
+set "identify_problem=%destination_layout_rule_id%: whether the destination set directory (%destination_candidate_path%) is inside the source couldn't be told: %inside_source_found% is a reparse point, and whether it is a junction or a symbolic link couldn't be read. Nothing is written into evidence: it is refused. Give the directory's own path."
+exit /b 1
+
+:refuse_linked_raw_source
+rem Caller's scope (:identify_source_set, S4: source_path set). A junction
+rem or a symbolic link given as the source of a copy is refused: its file
+rem ID is the link's own (workshop fullscreen-2), so no directory above a
+rem destination could match it. source_identity_path is what
+rem :refuse_destination_inside_source_by_file_id reads the source's file ID
+rem and serial number by: its path, or a mounted volume's own name. Sets
+rem identify_problem and exits 1 on a refusal.
+if not "%run_kind%"=="copy" exit /b 0
+set "source_identity_path=%source_path%"
+call :read_link_kind source_path source_link_kind
+if defined link_volume_path set "source_identity_path=%link_volume_path%"
+if "%source_link_kind%"=="link" goto refuse_linked_raw_source_link
+if not "%source_link_kind%"=="unread" exit /b 0
+set "identify_problem=S4: the source (%source_path%) is a reparse point, and whether it is a junction or a symbolic link couldn't be read, so a destination inside it couldn't be told by its file ID. It is refused. Give the directory's own path."
+exit /b 1
+:refuse_linked_raw_source_link
+set "identify_problem=S4: the source (%source_path%) is a junction or a symbolic link: its file ID is the link's own, so a destination inside its target couldn't be told by it. It is refused. Give the directory's own path."
+exit /b 1
+
+:compare_next_ancestor_with_source
+rem Caller's scope (:refuse_destination_inside_source_by_file_id): one
+rem level up, compared. Straight lines, as in the walk it calls.
+call :inspect_next_name_ancestor
+if defined below_name_walk_done exit /b 0
+call :compare_with_source_file_id
+exit /b 0
+
+:compare_with_source_file_id
+rem Caller's scope (:refuse_destination_inside_source_by_file_id): the
+rem directory in below_name_path against the source. A finding that
+rem refuses names it in inside_source_found, with inside_source_outcome:
+rem link or "unread link" (:read_link_kind), same (the source's file ID and
+rem volume serial number), unknown (its file ID, and a serial that can't be
+rem told). Serials that differ settle it only where neither path passes a
+rem reparse point: past one, DIR gives the serial of the volume the path
+rem starts on, not the target's (workshop fullscreen-2). A mounted volume
+rem is read by its own name. An ID that can't be read doesn't refuse:
+rem inside_source_unread_path, the first one.
+call :read_link_kind below_name_path inside_source_link_kind
+if "%inside_source_link_kind%"=="link" set "inside_source_outcome=link"
+if "%inside_source_link_kind%"=="unread" set "inside_source_outcome=unread link"
+if not "%inside_source_outcome%"=="none" goto compare_with_source_file_id_found
+if not defined inside_source_source_id exit /b 0
+set "inside_source_identity_path=%below_name_path%"
+if defined link_volume_path set "inside_source_identity_path=%link_volume_path%"
+call :read_file_id inside_source_identity_path inside_source_ancestor_id
+if not defined inside_source_ancestor_id if not defined inside_source_unread_path set "inside_source_unread_path=%below_name_path%"
+if not defined inside_source_ancestor_id exit /b 0
+if /i not "%inside_source_ancestor_id%"=="%inside_source_source_id%" exit /b 0
+set "inside_source_outcome=unknown"
+call :read_directory_volume_serial source_identity_path inside_source_source_serial
+call :read_directory_volume_serial inside_source_identity_path inside_source_ancestor_serial
+if not defined inside_source_source_serial goto compare_with_source_file_id_found
+if not defined inside_source_ancestor_serial goto compare_with_source_file_id_found
+if /i "%inside_source_ancestor_serial%"=="%inside_source_source_serial%" set "inside_source_outcome=same"
+if "%inside_source_outcome%"=="same" goto compare_with_source_file_id_found
+call :path_passes_reparse_point source_identity_path && goto compare_with_source_file_id_found
+call :path_passes_reparse_point inside_source_identity_path && goto compare_with_source_file_id_found
+set "inside_source_outcome=none"
+exit /b 0
+:compare_with_source_file_id_found
+set "inside_source_found=%below_name_path%"
+exit /b 0
+
+:read_link_kind  pathVar  outVar
+rem What kind of reparse point a directory is ("fsutil reparsepoint query",
+rem no admin needed; its forms: workshop fullscreen-2): link (a junction or
+rem a symbolic link), mounted volume (a volume mounted at a folder), other
+rem (another tag, e.g. cloud files or deduplication: no link), none, or
+rem unread (the "l" at position 9 of its attributes says it is one, and
+rem fsutil can't read it). The first line ends in the tag in any language.
+rem A junction and a mounted volume share one tag: the substitute name, the
+rem first line with a "?", is \??\Volume{GUID}\ and nothing more for a
+rem mounted volume, whose own name goes into link_volume_path (empty for
+rem any other kind); anything else is taken for a link. Asked of every path,
+rem not only where "l" is set: a subst letter can stand for a junction.
+rem Delayed expansion off: "!" and "%" in a path stay.
+setlocal DisableDelayedExpansion
+set "link_kind=none"
+set "link_volume_path="
+call :path_for_fsutil %~1 link_path
+"%tool_fsutil%" reparsepoint query "%link_path%" >"%temp_directory_probe%" 2>nul <nul || goto read_link_kind_failed
+set "link_kind=unread"
+set "reparse_line_read="
+set "reparse_tag="
+for /f "usebackq tokens=*" %%L in ("%temp_directory_probe%") do if not defined reparse_line_read (
+    set "reparse_line_read=1"
+    for %%T in (%%L) do set "reparse_tag=%%T"
+)
+if not defined reparse_tag goto read_link_kind_done
+if /i not "%reparse_tag:~0,2%"=="0x" goto read_link_kind_done
+set "link_kind=other"
+if /i "%reparse_tag%"=="0xa000000c" set "link_kind=link"
+if /i not "%reparse_tag%"=="0xa0000003" goto read_link_kind_done
+set "link_kind=link"
+set "reparse_target="
+for /f "usebackq tokens=1* delims=?" %%A in ("%temp_directory_probe%") do if not defined reparse_target set "reparse_target=%%B"
+if not defined reparse_target goto read_link_kind_done
+if /i not "%reparse_target:~0,8%"=="\Volume{" goto read_link_kind_done
+if not "%reparse_target:~44%"=="}\" goto read_link_kind_done
+set "link_kind=mounted volume"
+set "link_volume_path=\\?%reparse_target%"
+goto read_link_kind_done
+:read_link_kind_failed
+call :copy_variable %~1 link_path
+set "link_attributes="
+for %%A in ("%link_path%") do set "link_attributes=%%~aA"
+if not defined link_attributes goto read_link_kind_done
+if "%link_attributes:~8,1%"=="l" set "link_kind=unread"
+:read_link_kind_done
+endlocal & set "%~2=%link_kind%" & set "link_volume_path=%link_volume_path%"
+exit /b 0
+
+:path_passes_reparse_point  pathVar
+rem Exit 0 if a directory of the path, itself included, is a link, a
+rem mounted volume or a reparse point whose kind can't be read
+rem (:read_link_kind), or if the walk up to the root (at most
+rem PATH_MAX_DEPTH levels) can't be finished. A mounted volume's own name
+rem passes none. Delayed expansion off: "!" and "%" in a path stay.
+setlocal DisableDelayedExpansion
+call :copy_variable %~1 passes_path
+if /i "%passes_path:~0,11%"=="\\?\Volume{" (endlocal & exit /b 1)
+set "passes_reparse_point="
+set "passes_walk_done="
+for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined passes_walk_done call :inspect_next_reparse_point
+if not defined passes_walk_done set "passes_reparse_point=1"
+if defined passes_reparse_point (endlocal & exit /b 0)
+endlocal & exit /b 1
+
+:inspect_next_reparse_point
+rem Caller's scope (:path_passes_reparse_point): passes_path, then one
+rem level up. Straight lines, as in :inspect_next_name_ancestor.
+call :read_link_kind passes_path passes_link_kind
+if not "%passes_link_kind%"=="none" if not "%passes_link_kind%"=="other" set "passes_reparse_point=1"
+set "normalise_path_input=%passes_path%\.."
+call :normalise_path || set "passes_reparse_point=1"
+if defined passes_reparse_point set "passes_walk_done=1"
+if defined passes_walk_done exit /b 0
+if /i "%normalise_path_result%"=="%passes_path%" set "passes_walk_done=1"
+set "passes_path=%normalise_path_result%"
+exit /b 0
+
+:path_for_fsutil  pathVar  outVar
+rem A path as fsutil takes it inside quotes: without a trailing backslash
+rem (it reads \" as a quote in the path), but for a drive root's and a
+rem mounted volume's own name's, which is doubled (workshop fullscreen-2).
+rem Delayed expansion off: "!" and "%" in a path stay.
+setlocal DisableDelayedExpansion
+call :copy_variable %~1 fsutil_path
+if "%fsutil_path:~-1%"=="\" set "fsutil_path=%fsutil_path:~0,-1%"
+if "%fsutil_path:~1%"==":" set "fsutil_path=%fsutil_path%\\"
+if /i "%fsutil_path:~0,11%"=="\\?\Volume{" set "fsutil_path=%fsutil_path%\\"
+endlocal & set "%~2=%fsutil_path%"
+exit /b 0
+
+:read_file_id  pathVar  outVar
+rem The file ID of a directory ("fsutil file queryfileid", no admin
+rem needed; round 15.10), or empty. Its one line ends in the ID in any
+rem language: 0x and 32 hex digits, or 16 on FAT32 where a share gives 32
+rem for the same directory, so the leading zeros go. Only a zero exit code
+rem and hex digits count. An ID of zeros is a FAT32 or exFAT root's
+rem (workshop fullscreen-2): "0" for a drive's or a share's root, no ID for
+rem any other directory. Delayed expansion off: "!" and "%" in a path stay.
+setlocal DisableDelayedExpansion
+set "file_id="
+call :copy_variable %~1 file_id_directory
+call :path_for_fsutil file_id_directory file_id_path
+"%tool_fsutil%" file queryfileid "%file_id_path%" >"%temp_directory_probe%" 2>nul <nul || goto read_file_id_done
+for /f "usebackq tokens=*" %%L in ("%temp_directory_probe%") do for %%T in (%%L) do set "file_id=%%T"
+if not defined file_id goto read_file_id_done
+if /i not "%file_id:~0,2%"=="0x" (set "file_id=" & goto read_file_id_done)
+set "file_id=%file_id:~2%"
+rem The "x" in front keeps a ";" from starting the line (FOR /F skips one).
+for /f "delims=x0123456789abcdefABCDEF" %%X in ("x%file_id%") do set "file_id="
+if not defined file_id goto read_file_id_done
+set "file_id_digits=%file_id%"
+set "file_id="
+for /f "tokens=* delims=0" %%X in ("%file_id_digits%") do set "file_id=%%X"
+if not defined file_id call :is_volume_root file_id_directory && set "file_id=0"
+:read_file_id_done
+endlocal & set "%~2=%file_id%"
+exit /b 0
+
+:read_directory_volume_serial  pathVar  outVar
+rem The serial number (XXXX-XXXX) of the volume a directory is on, or empty,
+rem from the second line of DIR's heading, its last word in any language:
+rem DIR prints it for a network path too, the same as VOL by a letter (round
+rem 15.10), but past a junction, a symbolic link or a mounted volume it is
+rem that of the volume the path starts on (workshop fullscreen-2). DIR is
+rem asked for a name that isn't there, so nothing is listed; a drive root
+rem is read by VOL, whose second line is the same. Neither can read a
+rem mounted volume's own name, for which "fsutil fsinfo volumeinfo" has the
+rem number on its second line too, as 0x and hex digits.
+rem Delayed expansion off: "!" and "%" in a path stay.
+setlocal DisableDelayedExpansion
+set "directory_serial="
+call :copy_variable %~1 serial_directory
+if /i "%serial_directory:~0,11%"=="\\?\Volume{" goto read_directory_volume_serial_mounted
+if not "%serial_directory:~-1%"=="\" set "serial_directory=%serial_directory%\"
+call :is_drive_root serial_directory && goto read_directory_volume_serial_root
+dir /a "%serial_directory%%PROBE_FILE_PREFIX%%RANDOM%%RANDOM%.tmp" >"%temp_directory_probe%" 2>nul
+goto read_directory_volume_serial_line
+:read_directory_volume_serial_root
+vol %serial_directory:~0,2% >"%temp_directory_probe%" 2>nul
+goto read_directory_volume_serial_line
+:read_directory_volume_serial_mounted
+call :path_for_fsutil serial_directory serial_directory
+"%tool_fsutil%" fsinfo volumeinfo "%serial_directory%" >"%temp_directory_probe%" 2>nul <nul || goto read_directory_volume_serial_done
+:read_directory_volume_serial_line
+set "serial_line_read="
+for /f "usebackq skip=1 tokens=*" %%L in ("%temp_directory_probe%") do if not defined serial_line_read (
+    set "serial_line_read=1"
+    for %%T in (%%L) do set "directory_serial=%%T"
+)
+if not defined directory_serial goto read_directory_volume_serial_done
+if /i not "%directory_serial:~0,2%"=="0x" goto read_directory_volume_serial_form
+set "directory_serial=00000000%directory_serial:~2%"
+set "directory_serial=%directory_serial:~-8,4%-%directory_serial:~-4%"
+:read_directory_volume_serial_form
+for /f "delims=x-0123456789abcdefABCDEF" %%X in ("x%directory_serial%") do set "directory_serial="
+if not defined directory_serial goto read_directory_volume_serial_done
+if not "%directory_serial:~4,1%"=="-" (set "directory_serial=" & goto read_directory_volume_serial_done)
+if "%directory_serial:~8,1%"=="" (set "directory_serial=" & goto read_directory_volume_serial_done)
+if not "%directory_serial:~9%"=="" set "directory_serial="
+:read_directory_volume_serial_done
+endlocal & set "%~2=%directory_serial%"
 exit /b 0
 
 :check_destination_set_state
@@ -2950,8 +3313,10 @@ if defined tool_fsutil for /f "tokens=1* delims=:" %%A in ('2^>nul ^<nul "%tool_
     set "label_read=1"
     set "label=%%B"
 )
-if defined label set "label=%label:~1%"
+if not defined label goto name_directory_for_copy_serial
+set "label=%label:~1%"
 if defined label (endlocal & set "%~2=%label%" & exit /b 0)
+:name_directory_for_copy_serial
 set "serial=unknown"
 for /f "skip=1 tokens=*" %%L in ('vol %volume_drive% 2^>nul') do for %%T in (%%L) do set "serial=%%T"
 endlocal & set "%~2=Volume_%serial%"
@@ -3782,7 +4147,9 @@ if defined serials_comparable if /i not "%source_last_destination_serial%"=="%so
 set "location_now=%source_set_path%"
 if "%location_now:~1,1%"==":" set "location_now=%location_now:~2%"
 set "location_then=%source_last_destination%"
+if not defined location_then goto check_location_against_previous_run_compare
 if "%location_then:~1,1%"==":" set "location_then=%location_then:~2%"
+:check_location_against_previous_run_compare
 if /i not "%location_now%"=="%location_then%" (
     set "msg=Location: the source set directory is %source_set_path%, but the run that made it (%source_last_run%) copied it to %source_last_destination% (drive letters aside): it was moved or copied by other means since."
     call :add_warning msg
@@ -4221,9 +4588,12 @@ rem and collect the results as one list of warnings (:add_warning). The list
 rem heads the log header and is repeated in the summary.
 call :check_power
 call :read_clock_status
+call :check_utc_offset
 call :check_realtime_scanning
 call :finish_latest_release_check
 if defined latest_release_warning call :add_warning latest_release_warning
+if defined source_link_warning call :add_warning source_link_warning
+if defined source_containment_warning call :add_warning source_containment_warning
 set "destination_volume_directory=%destination_path%"
 if "%run_mode%"=="forensic" set "destination_volume_directory=%destination_set_path%"
 call :describe_volume "%source_path:~0,2%" header_source_volume source_filesystem source_volume_serial source_volume_label_and_filesystem source_network_remote
@@ -4566,7 +4936,10 @@ set "time_source_summary=unknown"
 set "last_sync_summary=unknown"
 set "clock_unsynced_reason="
 "%tool_w32tm%" /query /status /verbose >"%temp_clock_status%" 2>&1
-if errorlevel 1 (
+rem Compared as text: w32tm fails with a negative code (-2147023834 with the
+rem time service stopped), which IF ERRORLEVEL 1, "1 or more", reads as
+rem success (round 15.17: the run ended in a syntax error).
+if not "%errorlevel%"=="0" (
     set "header_time_source=unavailable (time service off, or w32tm needs administrator)"
     set "time_source_summary=unavailable"
     set "msg=The clock's synchronisation could not be checked (w32tm failed): times in this record rely on this machine's clock."
@@ -4599,18 +4972,20 @@ rem Caller's scope (:read_clock_status): one line of w32tm output in
 rem clock_line, numbered by clock_line_number (FOR /F skips the empty line
 rem in the middle, so the numbers are of the lines with text). Keeps the
 rem value after "label: ", without trailing spaces; the last line's value
-rem is the time since the last good sync.
+rem is the time since the last good sync. A line with no value sets nothing
+rem but that last one, to empty.
 set /a "clock_line_number+=1"
 set "clock_line_value=%clock_line:*: =%"
 setlocal EnableDelayedExpansion
 for /l %%I in (1,1,%OUTPUT_MAX_INDENT%) do if "!clock_line_value:~-1!"==" " set "clock_line_value=!clock_line_value:~0,-1!"
 endlocal & set "clock_line_value=%clock_line_value%"
+if %clock_line_number% gtr 9 set "clock_seconds_since_sync=%clock_line_value%"
+if not defined clock_line_value exit /b 0
 if %clock_line_number% equ 1 set "clock_leap_indicator=%clock_line_value:~0,1%"
 if %clock_line_number% equ 6 set "clock_reference_id=%clock_line_value:~0,10%"
 if %clock_line_number% equ 7 set "clock_last_sync_text=%clock_line_value%"
 if %clock_line_number% equ 8 set "header_time_source=%clock_line_value%"
 if %clock_line_number% equ 8 set "time_source_summary=%clock_line_value%"
-if %clock_line_number% gtr 9 set "clock_seconds_since_sync=%clock_line_value%"
 exit /b 0
 
 :work_out_clock_sync_age
@@ -4619,7 +4994,7 @@ rem kept, header_last_sync and clock_unsynced_reason (empty when the last
 rem sync is known and recent enough). The time since the last good sync
 rem ("7.8546526s": digits, a decimal part, "s") is read as whole seconds;
 rem a last line of any other form, or more than nine digits, and the age is
-rem not known (never taken as recent).
+rem not known (never taken as recent; :read_clock_sync_age).
 if "%clock_reference_id%"=="0x00000000" (
     set "header_last_sync=none since the time service started (w32tm: %clock_last_sync_text%)"
     set "last_sync_summary=none since service start"
@@ -4640,9 +5015,7 @@ if "%clock_leap_indicator%"=="3" (
     exit /b 0
 )
 set "clock_sync_age_seconds="
-if defined clock_seconds_since_sync if "%clock_seconds_since_sync:~-1%"=="s" for /f "delims=.,s" %%S in ("%clock_seconds_since_sync%") do set "clock_sync_age_seconds=%%S"
-if defined clock_sync_age_seconds for /f "delims=0123456789" %%X in ("%clock_sync_age_seconds%") do set "clock_sync_age_seconds="
-if defined clock_sync_age_seconds if not "%clock_sync_age_seconds:~9%"=="" set "clock_sync_age_seconds="
+if defined clock_seconds_since_sync call :read_clock_sync_age
 if not defined clock_sync_age_seconds (
     set "header_last_sync=%clock_last_sync_text% (local time, as w32tm reports it); the time since can't be read"
     set "last_sync_summary=time since unknown"
@@ -4654,6 +5027,20 @@ set "header_last_sync=%clock_last_sync_text% (local time, as w32tm reports it), 
 set "last_sync_summary=%clock_sync_age_text% ago"
 set /a "clock_sync_max_age_seconds=CLOCK_SYNC_MAX_AGE_HOURS * 3600"
 if %clock_sync_age_seconds% gtr %clock_sync_max_age_seconds% set "clock_unsynced_reason=the last synchronisation was %clock_sync_age_text% ago, more than %CLOCK_SYNC_MAX_AGE_HOURS% hours"
+exit /b 0
+
+:read_clock_sync_age
+rem Caller's scope (:work_out_clock_sync_age), clock_seconds_since_sync
+rem defined: its whole seconds into clock_sync_age_seconds, left empty for
+rem any other form. Each substring is on a line reached only once its
+rem variable is defined: cmd expands a line before IF DEFINED runs, and
+rem a substring of an undefined variable can break the line's syntax.
+if not "%clock_seconds_since_sync:~-1%"=="s" exit /b 0
+for /f "delims=.,s" %%S in ("%clock_seconds_since_sync%") do set "clock_sync_age_seconds=%%S"
+if not defined clock_sync_age_seconds exit /b 0
+for /f "delims=0123456789" %%X in ("%clock_sync_age_seconds%") do set "clock_sync_age_seconds="
+if not defined clock_sync_age_seconds exit /b 0
+if not "%clock_sync_age_seconds:~9%"=="" set "clock_sync_age_seconds="
 exit /b 0
 
 :describe_duration  secondsVar  outVar
@@ -4933,10 +5320,10 @@ rem with nothing to copy in its class (a pass over 100,000 small files that
 rem copies none of them costs about a millisecond per file: workshop,
 rem 2026-10-18) and gives the live display its total. With the live
 rem display, for a pass whose
-rem PASS_<id>_PROGRESS is bytes, each file's size in MB (its last six digits
-rem dropped: set /a is 32-bit) and path are kept in listing order, which is
+rem PASS_<id>_PROGRESS is bytes, each file's path and the bytes up to its
+rem end are kept in listing order, which is
 rem the order robocopy /mt:1 copies them in, as copy_pass_<pass>_file_<n>_name,
-rem _name_length and _cumulative_mb, and copy_pass_<pass>_progress says
+rem _name_length and _cumulative_bytes, and copy_pass_<pass>_progress says
 rem bytes; a pass of
 rem more than DASHBOARD_BYTES_TABLE_MAX_FILES files is shown by files. The
 rem listing is read with delayed expansion off, so "!" in a path survives.
@@ -4968,6 +5355,7 @@ if %count_copy_pass_files_total% gtr %DASHBOARD_BYTES_TABLE_MAX_FILES% goto coun
 set "copy_pass_%~1_progress=bytes"
 set "count_copy_pass_files_index=0"
 set "count_copy_pass_files_cumulative_mb=0"
+set "count_copy_pass_files_cumulative_rest=0"
 for /f "usebackq tokens=1*" %%S in ("%temp_copy_pass_listing%") do if not "%%T"=="" (
     set "count_copy_pass_files_size=%%S"
     set "count_copy_pass_files_path=%%T"
@@ -5004,7 +5392,7 @@ exit /b 0
 :check_destination_free_space
 rem Caller's scope (:prepare_copy_passes). The bytes the passes will copy
 rem (copy_pass_<pass>_bytes, added as digit strings), plus one part in
-rem 10^FREE_SPACE_MARGIN_DROP_DIGITS of them and FREE_SPACE_MARGIN_MB for
+rem 10^FREE_SPACE_MARGIN_DROP_DIGITS of them and FREE_SPACE_MARGIN_MIB for
 rem the run record and the file system's slack, against the destination
 rem volume's free bytes (:read_free_bytes). Too little: exit 1 with
 rem abort_reason naming both numbers; nothing has been copied. Free space
@@ -5024,7 +5412,7 @@ if not defined bytes_to_copy_known (
 )
 set "bytes_margin=%bytes_to_copy%"
 call :drop_last_digits bytes_margin %FREE_SPACE_MARGIN_DROP_DIGITS%
-set /a "bytes_margin_fixed=FREE_SPACE_MARGIN_MB * 1048576"
+set /a "bytes_margin_fixed=FREE_SPACE_MARGIN_MIB * 1048576"
 call :add_decimal_strings bytes_margin bytes_margin_fixed bytes_margin
 call :add_decimal_strings bytes_to_copy bytes_margin bytes_required
 call :read_free_bytes destination_volume_directory bytes_free
@@ -5169,16 +5557,22 @@ rem Caller's scope (:count_copy_pass_files, delayed expansion off): one
 rem listed file, in count_copy_pass_files_size and _path, as the next entry
 rem of the pass's table. The listing ends with robocopy's job summary (its
 rem rows have a second token too): once as many files as the listing
-rem counted are in the table, the rest of the lines are the summary.
+rem counted are in the table, the rest of the lines are the summary. The
+rem bytes up to the file's end are added up in two parts, whole millions
+rem and the rest (set /a is 32-bit), and kept as one digit string.
 if %count_copy_pass_files_index% geq %count_copy_pass_files_total% exit /b 0
 set /a "count_copy_pass_files_index+=1"
 set "count_copy_pass_files_mb=%count_copy_pass_files_size:~0,-6%"
 if not defined count_copy_pass_files_mb set "count_copy_pass_files_mb=0"
-set /a "count_copy_pass_files_cumulative_mb+=count_copy_pass_files_mb"
+set "count_copy_pass_files_rest=000000%count_copy_pass_files_size%"
+set /a "count_copy_pass_files_cumulative_mb+=count_copy_pass_files_mb, count_copy_pass_files_cumulative_rest+=1%count_copy_pass_files_rest:~-6% - 1000000"
+if %count_copy_pass_files_cumulative_rest% geq 1000000 set /a "count_copy_pass_files_cumulative_mb+=1, count_copy_pass_files_cumulative_rest-=1000000"
+set "count_copy_pass_files_cumulative_bytes=000000%count_copy_pass_files_cumulative_rest%"
+set "count_copy_pass_files_cumulative_bytes=%count_copy_pass_files_cumulative_mb%%count_copy_pass_files_cumulative_bytes:~-6%"
 call :strlen count_copy_pass_files_path count_copy_pass_files_path_length
 for %%N in (%count_copy_pass_files_index%) do set "copy_pass_%~1_file_%%N_name=%count_copy_pass_files_path%"
 for %%N in (%count_copy_pass_files_index%) do set "copy_pass_%~1_file_%%N_name_length=%count_copy_pass_files_path_length%"
-for %%N in (%count_copy_pass_files_index%) do set "copy_pass_%~1_file_%%N_cumulative_mb=%count_copy_pass_files_cumulative_mb%"
+for %%N in (%count_copy_pass_files_index%) do set "copy_pass_%~1_file_%%N_cumulative_bytes=%count_copy_pass_files_cumulative_bytes%"
 exit /b 0
 
 :run_copy_pass  passId
@@ -6971,6 +7365,7 @@ rem summary (:write_summary) states what the result covers, so it can't be
 rem misread later.
 call :get_utc_now
 set "end_utc_iso=%utc_iso%"
+call :check_utc_offset
 call :work_out_copy_status
 set "metadata_status=NOT RUN"
 set "hash_status=NOT RUN"
@@ -8150,9 +8545,9 @@ endlocal & set "%~1=%digits%"
 exit /b 0
 
 :format_decimal_string  digitsVar  outVar
-rem A digit string for a message: thousands separated by commas and, from
-rem a million up, the same in MB or GB to one decimal in brackets, e.g.
-rem "12,345,678,901 (12.3 GB)".
+rem A byte count (a digit string) for a message: thousands separated by
+rem commas and, from 1,024 up, the size in brackets (:binary_size_text),
+rem e.g. "12,345,678,901 (11.50 GiB)".
 setlocal EnableDelayedExpansion
 set "digits=!%~1!"
 set "rest=!digits!"
@@ -8160,11 +8555,51 @@ set "grouped="
 for /l %%I in (1,1,8) do if defined rest (
     if "!rest:~-3!"=="!rest!" (set "grouped=!rest!!grouped!" & set "rest=") else (set "grouped=,!rest:~-3!!grouped!" & set "rest=!rest:~0,-3!")
 )
-call :strlen digits digits_length
-set "unit_text="
-if !digits_length! gtr 9 set "unit_text= (!digits:~0,-9!.!digits:~-9,1! GB)"
-if !digits_length! leq 9 if !digits_length! gtr 6 set "unit_text= (!digits:~0,-6!.!digits:~-6,1! MB)"
-endlocal & set "%~2=%grouped%%unit_text%"
+call :binary_size_text digits size_text
+set "bracketed_size= (!size_text!)"
+if "!size_text:~-5!"=="bytes" set "bracketed_size="
+endlocal & set "%~2=%grouped%%bracketed_size%"
+exit /b 0
+
+:binary_size_text  digitsVar  outVar
+rem A byte count (a digit string of up to 24 digits) as a size: "n bytes"
+rem under 1,024, else KiB, MiB, GiB or TiB with two decimals, rounded half
+rem up, in the first unit that keeps it under 1,024.00 (TiB: any size).
+rem cmd's arithmetic is 32-bit, so the string is divided as on paper, six
+rem digits at a time: what is carried is under 1,024, so no step passes
+rem 1,024,999,999. A division by 1,024 per unit gives the size in it. The
+rem string starts as 100 times the bytes and the first divisor is 512, so
+rem half_hundredths counts half hundredths of the unit, rounded down:
+rem 204,799 of them round to 1,024.00, the next unit's 1.00.
+setlocal EnableDelayedExpansion
+set "bytes=!%~1!"
+if not defined bytes set "bytes=0"
+for /l %%I in (1,1,24) do if "!bytes:~0,1!"=="0" if not "!bytes:~1!"=="" set "bytes=!bytes:~1!"
+set "size_text=!bytes! bytes"
+if "!bytes:~4!"=="" if !bytes! lss 1024 (endlocal & set "%~2=%size_text%" & exit /b 0)
+set "half_hundredths=!bytes!00"
+set "divisor=512"
+set "unit_found="
+for %%U in (KiB MiB GiB TiB) do if not defined unit_found (
+    set "dividend=000000000000000000000000000000!half_hundredths!"
+    set "dividend=!dividend:~-30!"
+    set "half_hundredths="
+    set "remainder=0"
+    for /l %%P in (0,6,24) do (
+        set /a "part=remainder * 1000000 + 1!dividend:~%%P,6! - 1000000"
+        set /a "part_quotient=1000000 + part / divisor, remainder=part %% divisor"
+        set "half_hundredths=!half_hundredths!!part_quotient:~1!"
+    )
+    for /l %%I in (1,1,29) do if "!half_hundredths:~0,1!"=="0" set "half_hundredths=!half_hundredths:~1!"
+    set "divisor=1024"
+    set "unit=%%U"
+    if "!half_hundredths:~6!"=="" if !half_hundredths! lss 204799 set "unit_found=1"
+)
+rem Past five million TiB the count would not fit: the bytes alone.
+if not "!half_hundredths:~9!"=="" (endlocal & set "%~2=%size_text%" & exit /b 0)
+set /a "hundredths=(half_hundredths + 1) / 2, whole=hundredths / 100, fraction=hundredths %% 100"
+if !fraction! lss 10 set "fraction=0!fraction!"
+endlocal & set "%~2=%whole%.%fraction% %unit%"
 exit /b 0
 
 rem -- Input ------------------------------------------------------------------
@@ -8378,6 +8813,8 @@ rem If none works, use a placeholder and set utc_clock_failed: never local
 rem time.
 set "utc_digits="
 set "utc_method="
+set "utc_bias_running="
+set "utc_bias_registry="
 for %%M in (%UTC_METHODS%) do if not defined utc_method (
     set "utc_digits="
     call :utc_from_%%M
@@ -8411,10 +8848,13 @@ exit /b 0
 
 :utc_from_robocopy
 rem Robocopy's error lines carry the local time as YYYY/MM/DD hh:mm:ss in every
-rem locale; add the registry's ActiveTimeBias (which includes DST) for UTC.
+rem locale; add the offset Windows is running with (:get_utc_bias_minutes,
+rem which includes DST) for UTC: robocopy's clock follows the running zone
+rem (workshop fullscreen-2).
 rem The bias is read before and after the clock: if they differ, a DST change
 rem happened in between and the reading is retried (up to 3 attempts). Sets
-rem utc_digits.
+rem utc_digits, and utc_bias_running and utc_bias_registry as last read, for
+rem :check_utc_offset.
 setlocal EnableDelayedExpansion
 set "attempt=0"
 :utc_from_robocopy_retry
@@ -8432,11 +8872,28 @@ call :get_utc_bias_minutes bias_after || (endlocal & exit /b 1)
 if not "!bias_before!"=="!bias_after!" goto utc_from_robocopy_retry
 call :is_timestamp_digits local_digits || (endlocal & exit /b 1)
 call :add_minutes_to_digits local_digits !bias_before! utc_result
-endlocal & set "utc_digits=%utc_result%"
+endlocal & set "utc_digits=%utc_result%" & set "utc_bias_running=%utc_bias_running%" & set "utc_bias_registry=%utc_bias_registry%"
 exit /b 0
 
 :get_utc_bias_minutes  outVar
-rem Minutes to add to local time to get UTC (ActiveTimeBias, includes DST).
+rem Minutes to add to local time to get UTC, DST included: the offset
+rem Windows is running with, or the registry's where that can't be read (exit
+rem 1 where neither can). The registry's alone was wrong where Windows ran
+rem with another (round 15.17; workshop fullscreen-2: tzutil changed the
+rem zone and left it as it was). Both stay in the caller's scope, in
+rem utc_bias_running and utc_bias_registry (empty: couldn't be read).
+set "utc_bias_running="
+set "utc_bias_registry="
+call :get_running_bias_minutes utc_bias_running
+call :get_registry_bias_minutes utc_bias_registry
+if defined utc_bias_running set "%~1=%utc_bias_running%"
+if defined utc_bias_running exit /b 0
+if not defined utc_bias_registry exit /b 1
+set "%~1=%utc_bias_registry%"
+exit /b 0
+
+:get_registry_bias_minutes  outVar
+rem The registry's ActiveTimeBias (includes DST). Exit 1 if it can't be read.
 setlocal
 set "bias="
 for /f "tokens=3" %%V in ('2^>nul "%tool_reg%" query "HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation" /v ActiveTimeBias ^| "%tool_find%" /i "ActiveTimeBias"') do set "bias=%%V"
@@ -8445,11 +8902,127 @@ set /a "bias=%bias%" 2>nul || (endlocal & exit /b 1)
 endlocal & set "%~1=%bias%"
 exit /b 0
 
+:get_running_bias_minutes  outVar
+rem The offset Windows is running with, in ActiveTimeBias's sense, from
+rem "w32tm /tz", which needs neither the time service nor admin rights
+rem (workshop fullscreen-2). Line 1 has TIME_ZONE_ID_<STANDARD, DAYLIGHT or
+rem UNKNOWN> and then the zone's bias, DST left out; lines 2 and 3 have the
+rem standard and the daylight zone's name in quotes and then what each adds:
+rem line 2's is added for STANDARD, line 3's for DAYLIGHT, nothing for
+rem UNKNOWN (no DST). The ID and the first number after it, or after the
+rem last quote, are read, never the words around them, which may be
+rem translated (only English was run). A name may hold any text, so the
+rem lines are read with delayed expansion off and taken apart with it on.
+rem Exit 1 for anything else: another exit code or ID, a missing number, or
+rem a sum no zone has (outside -840 to 720).
+setlocal DisableDelayedExpansion
+"%tool_w32tm%" /tz >"%temp_directory_probe%" 2>nul <nul
+if not "%errorlevel%"=="0" (endlocal & exit /b 1)
+for %%N in (1 2 3) do set "zone_line_%%N="
+for /f "usebackq delims=" %%L in ("%temp_directory_probe%") do if not defined zone_line_3 (
+    if defined zone_line_2 set "zone_line_3=%%L"
+    if defined zone_line_1 if not defined zone_line_2 set "zone_line_2=%%L"
+    if not defined zone_line_1 set "zone_line_1=%%L"
+)
+if not defined zone_line_3 (endlocal & exit /b 1)
+setlocal EnableDelayedExpansion
+set "zone_text=!zone_line_1:*TIME_ZONE_ID_=!"
+if "!zone_text!"=="!zone_line_1!" (endlocal & endlocal & exit /b 1)
+set "added_line="
+if "!zone_text:~0,9!"=="STANDARD " set "added_line=2"
+if "!zone_text:~0,9!"=="DAYLIGHT " set "added_line=3"
+if "!zone_text:~0,8!"=="UNKNOWN " set "added_line=none"
+if not defined added_line (endlocal & endlocal & exit /b 1)
+call :read_first_number zone_text zone_bias || (endlocal & endlocal & exit /b 1)
+set "added_bias=0"
+if not "!added_line!"=="none" call :read_added_bias zone_line_!added_line! added_bias || (endlocal & endlocal & exit /b 1)
+set /a "running_bias=zone_bias + added_bias"
+if !running_bias! lss -840 (endlocal & endlocal & exit /b 1)
+if !running_bias! gtr 720 (endlocal & endlocal & exit /b 1)
+endlocal & endlocal & set "%~1=%running_bias%"
+exit /b 0
+
+:read_added_bias  lineVar  outVar
+rem The number after the quoted zone name in a line of "w32tm /tz"
+rem (:get_running_bias_minutes): after its last quote, so a quote in the
+rem name does no harm. The text up to each quote is cut off; a Windows zone
+rem name has at most 31 characters. Exit 1 without a quote or a number.
+setlocal EnableDelayedExpansion
+set "added_text=!%~1!"
+set "unquoted_text=!added_text:"=!"
+if "!unquoted_text!"=="!added_text!" (endlocal & exit /b 1)
+for /l %%I in (1,1,40) do if defined added_text set "added_text=!added_text:*"=!"
+if not defined added_text (endlocal & exit /b 1)
+set "unquoted_text=!added_text:"=!"
+if not "!unquoted_text!"=="!added_text!" (endlocal & exit /b 1)
+call :read_first_number added_text added_number || (endlocal & exit /b 1)
+endlocal & set "%~2=%added_number%"
+exit /b 0
+
+:read_first_number  textVar  outVar
+rem The first whole number in a text (its first 60 characters, up to a "("),
+rem with a "-" directly before it, e.g. -600 from "Bias: -600min". Exit 1 if
+rem there is none, or if it has more than four digits. The "(" opens a
+rem switch date, whose month isn't a bias (:read_added_bias). Digits are
+rem compared one by one; the "1000" in front keeps a leading zero from
+rem reading as octal.
+setlocal EnableDelayedExpansion
+set "number_text=!%~1!"
+set "number_digits="
+set "number_sign="
+set "number_ended="
+for /l %%I in (0,1,59) do if not defined number_ended (
+    set "number_character=!number_text:~%%I,1!"
+    set "number_is_digit="
+    for %%D in (0 1 2 3 4 5 6 7 8 9) do if "!number_character!"=="%%D" set "number_is_digit=1"
+    if defined number_is_digit set "number_digits=!number_digits!!number_character!"
+    if not defined number_is_digit if defined number_digits set "number_ended=1"
+    if not defined number_digits set "number_sign="
+    if not defined number_digits if "!number_character!"=="-" set "number_sign=-"
+    if "!number_character!"=="(" set "number_ended=1"
+)
+if not defined number_digits (endlocal & exit /b 1)
+if not "!number_digits:~4!"=="" (endlocal & exit /b 1)
+set /a "number_value=1000!number_digits! %% 10000"
+endlocal & set "%~2=%number_sign%%number_value%"
+exit /b 0
+
+:check_utc_offset
+rem Caller's scope, after :get_utc_now (:check_environment for the start,
+rem :work_out_result for the end): warn where the offset Windows is running
+rem with and the registry's differ, or one of them couldn't be read, naming
+rem both and the one used (2.10.0; the owner, 2026-12-22). The same finding
+rem at the end is not repeated. With wmic's UTC time only the local offset
+rem in the header rests on them, so they are read here.
+if "%utc_method%"=="none" exit /b 0
+set "utc_offset_uses=this run's UTC times and local offset"
+if not "%utc_method%"=="robocopy" set "utc_offset_uses=this run's local offset"
+if not "%utc_method%"=="robocopy" call :get_utc_bias_minutes utc_bias_used
+if not defined utc_bias_running if not defined utc_bias_registry exit /b 0
+if "%utc_bias_running%"=="%utc_bias_registry%" exit /b 0
+set "utc_offset_running="
+set "utc_offset_registry="
+if defined utc_bias_running call :format_bias_minutes utc_bias_running utc_offset_running
+if defined utc_bias_registry call :format_bias_minutes utc_bias_registry utc_offset_registry
+set "msg=Time zone: Windows is running with the offset %utc_offset_running% (w32tm /tz), but the registry has %utc_offset_registry% (ActiveTimeBias): %utc_offset_uses% are worked out with %utc_offset_running%."
+if not defined utc_bias_registry set "msg=Time zone: the registry's offset (ActiveTimeBias) couldn't be read, so the one Windows is running with, %utc_offset_running% (w32tm /tz), couldn't be compared with it: %utc_offset_uses% are worked out with %utc_offset_running%."
+if not defined utc_bias_running set "msg=Time zone: the offset Windows is running with (w32tm /tz) couldn't be read: %utc_offset_uses% are worked out with the registry's, %utc_offset_registry% (ActiveTimeBias), which may be out of date."
+call :add_warning msg
+exit /b 0
+
 :format_utc_offset  outVar
 rem Local offset from UTC as +hh:mm / -hh:mm, or "unknown".
 setlocal
 call :get_utc_bias_minutes bias || (endlocal & set "%~1=unknown" & exit /b 1)
-set /a "offset_minutes=-bias"
+call :format_bias_minutes bias offset_text
+endlocal & set "%~1=%offset_text%"
+exit /b 0
+
+:format_bias_minutes  biasVar  outVar
+rem A bias in minutes (UTC = local time + bias) as an offset from UTC,
+rem +hh:mm / -hh:mm.
+setlocal
+set /a "offset_minutes=-%~1"
 set "sign=+"
 if %offset_minutes% lss 0 (
     set "sign=-"
@@ -8458,7 +9031,7 @@ if %offset_minutes% lss 0 (
 set /a "hours=offset_minutes / 60, minutes=offset_minutes %% 60"
 if %hours% lss 10 set "hours=0%hours%"
 if %minutes% lss 10 set "minutes=0%minutes%"
-endlocal & set "%~1=%sign%%hours%:%minutes%"
+endlocal & set "%~2=%sign%%hours%:%minutes%"
 exit /b 0
 
 :add_minutes_to_digits  inVar  minutes  outVar
@@ -10710,9 +11283,11 @@ exit /b 0
 rem Caller's scope (:dashboard_read_copy_progress): the bar's done and total
 rem (dashboard_copy_done, dashboard_copy_bar_total) and the line under the
 rem copy's bar. A files pass: files done of the total. A bytes pass: MB
-rem done, plus the share of the file in progress that its percentage gives,
-rem of the MB in all; the line gives the file in progress, its percentage
-rem (a pass without /np), the GB done and in all, and the file by its path
+rem done (whole millions of bytes: set /a is 32-bit), plus the share of the
+rem file in progress that its percentage gives, of the MB in all; the line
+rem gives the file in progress, its percentage (a pass without /np), the
+rem size done and in all (:binary_size_text; exact between files, to a
+rem million bytes within one), and the file by its path
 rem within the evidence directory, after the directory's own name (owner,
 rem 2026-10-19: "EV03\EV03.E02"), its end if it doesn't fit.
 set /a "dashboard_copy_current=dashboard_copy_files_done + 1"
@@ -10726,35 +11301,32 @@ set "dashboard_copy_detail=%dashboard_copy_pass_label%: %dashboard_copy_files_do
 exit /b 0
 :dashboard_copy_detail_bytes
 setlocal EnableDelayedExpansion
-set "done_mb=0"
-if %dashboard_copy_files_done% gtr 0 for %%N in (%dashboard_copy_files_done%) do set "done_mb=!copy_pass_%dashboard_copy_pass%_file_%%N_cumulative_mb!"
-for %%N in (%dashboard_copy_total%) do set "total_mb=!copy_pass_%dashboard_copy_pass%_file_%%N_cumulative_mb!"
+set "done_bytes=0"
+if %dashboard_copy_files_done% gtr 0 for %%N in (%dashboard_copy_files_done%) do set "done_bytes=!copy_pass_%dashboard_copy_pass%_file_%%N_cumulative_bytes!"
+for %%N in (%dashboard_copy_total%) do set "total_bytes=!copy_pass_%dashboard_copy_pass%_file_%%N_cumulative_bytes!"
 for %%N in (%dashboard_copy_current%) do (
     set "current_name=!copy_pass_%dashboard_copy_pass%_file_%%N_name!"
-    set "current_end_mb=!copy_pass_%dashboard_copy_pass%_file_%%N_cumulative_mb!"
+    set "current_end_bytes=!copy_pass_%dashboard_copy_pass%_file_%%N_cumulative_bytes!"
+)
+for %%V in (done total current_end) do (
+    set "%%V_mb=!%%V_bytes:~0,-6!"
+    if not defined %%V_mb set "%%V_mb=0"
 )
 for %%P in (!dashboard_source_prefix_length!) do set "current_name=!evidence_directory_name!\!current_name:~%%P!"
-set /a "bar_done=done_mb + (current_end_mb - done_mb) * dashboard_copy_percent_of_file / 100"
-call :dashboard_gb_text bar_done done_gb
-call :dashboard_gb_text total_mb total_gb
+rem The share in two steps: a file over 21 TB times 100 passes 32 bits.
+set /a "current_mb=current_end_mb - done_mb"
+set /a "bar_done=done_mb + current_mb / 100 * dashboard_copy_percent_of_file + current_mb %% 100 * dashboard_copy_percent_of_file / 100"
+if !bar_done! gtr !done_mb! set "done_bytes=!bar_done!000000"
+if %dashboard_copy_percent_of_file% geq 100 set "done_bytes=!current_end_bytes!"
+call :binary_size_text done_bytes done_size
+call :binary_size_text total_bytes total_size
 set "percent_text="
 if /i "%dashboard_copy_pass_percentages%"=="yes" set "percent_text= (%dashboard_copy_percent_of_file% %%)"
-set "detail_start=File %dashboard_copy_current% of %dashboard_copy_total%!percent_text!, !done_gb! of !total_gb! GB: "
+set "detail_start=File %dashboard_copy_current% of %dashboard_copy_total%!percent_text!, !done_size! of !total_size!: "
 call :strlen detail_start detail_start_length
 set /a "name_room=OUTPUT_WIDTH - 4 - detail_start_length"
 if !name_room! lss 8 set "name_room=8"
 set /a "name_tail_length=name_room - 3"
 for %%N in (!name_room!) do if not "!current_name:~%%N!"=="" for %%T in (!name_tail_length!) do set "current_name=...!current_name:~-%%T!"
 endlocal & set "dashboard_copy_done=%bar_done%" & set "dashboard_copy_bar_total=%total_mb%" & set "dashboard_copy_detail=%detail_start%%current_name%"
-exit /b 0
-
-:dashboard_gb_text  mbVar  outVar
-rem "n.n" GB (decimal, 1000 MB) from a count of MB, rounded to the nearest
-rem tenth (owner, 2026-10-19: 3.99 GB reads 4.0).
-setlocal
-set "tenths="
-set /a "tenths=(%~1 + 50) / 100" 2>nul
-if not defined tenths set "tenths=0"
-set /a "whole=tenths / 10, fraction=tenths %% 10"
-endlocal & set "%~2=%whole%.%fraction%"
 exit /b 0

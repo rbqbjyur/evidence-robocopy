@@ -141,16 +141,22 @@ the result block play at real speed.
   in one **Warnings** section at the top of the log header, and repeated in
   the summary: the machine may sleep or hibernate, or its power settings
   can't be read; the clock's last synchronisation is older than 7 days or
-  isn't known, or its status can't be read; the destination is FAT32/FAT; a copy pass doesn't write unbuffered; a drive root holds fragments
+  isn't known, or its status can't be read; the offset from UTC that Windows
+  is running with and the registry's differ, or one can't be read (both are
+  named, with the one used); the destination is FAT32/FAT; a copy pass
+  doesn't write unbuffered; a drive root holds fragments
   recovered by file-system repairs (`FOUND.nnn`, `LOST.DIR`; copied as
   contents); the source has no history, so the copy isn't checked against
   an earlier record; run records the Run records check will fail; a newer
   script than the previous run's; the set was moved or copied by other
-  means; the console couldn't be switched to UTF-8. Links in the source
+  means; the source set's evidence directory is a junction, a symbolic link
+  or a mounted volume; whether the destination is inside raw evidence under
+  another path couldn't be fully checked; the console couldn't be switched
+  to UTF-8. Links in the source
   that weren't copied are found after the copy, so they are listed with the
   summary's warnings.
 - **Free space before the copy.** The files still to copy are listed
-  before the copy, and their bytes, plus a margin of 1 % and 64 MB for the
+  before the copy, and their bytes, plus a margin of 1 % and 64 MiB for the
   run record and the file system, are compared with the destination
   volume's free space: too little stops the run before anything is
   copied, with both numbers. A FAT32 (or FAT) destination with a source
@@ -258,8 +264,9 @@ it is, and every forensic run puts a copy of it in the set it writes.
   Microsoft Windows 11 Pro 25H2. Copying directory attributes (`/dcopy:DAT`)
   needs a recent robocopy; Windows 7's only supports `/dcopy:T`. Older
   versions are untested.
-- For the UTC time it uses robocopy's clock plus the registry time-zone bias
-  (`ActiveTimeBias`), falling back to `wmic` where present. A forensic run
+- For the UTC time it uses robocopy's clock plus the offset Windows is
+  running with (`w32tm /tz`), or the registry's (`ActiveTimeBias`) where that
+  can't be read, falling back to `wmic` where present. A forensic run
   stops if neither works.
 - Administrator rights are optional; they enable backup mode and, on some
   systems, reading the file system of system volumes and the time-service
@@ -376,6 +383,10 @@ like) never count as content.
    and it may hold nothing but an empty directory with the evidence directory's
    name. Anything else is refused.
 
+The evidence directory in the destination must be a directory: a junction, a
+symbolic link or a mounted volume in its place is refused, because the
+evidence would be written to its target, outside the set.
+
 A set directory made by D4 takes the source set directory's name; a first copy has
 none, so it takes the evidence directory's name (a drive root's volume label,
 or `Volume_<serial>` if it has none).
@@ -389,7 +400,13 @@ path, so one directory under two paths of any kind (a share under two names,
 a subst drive, a junction) is refused. When they are one directory, that file
 has been in the source's set directory for the moment it took; it is created
 in the destination set directory only, which the ancestor check above has
-already found to be inside no set. The log header names a mapped drive's
+already found to be inside no set. For raw evidence, which has no custody files
+to find, the file IDs of the destination set directory and of each directory
+above it are read (`fsutil file queryfileid`) and compared with the source's:
+a match on the same volume serial number, or on one that can't be told, is
+refused. So is a destination reached through a junction or a symbolic link,
+whose target can't be compared this way, and raw evidence given as such a
+link: give the directory's own path. The log header names a mapped drive's
 share, and the history's volume cell reads "network drive".
 
 ```
@@ -551,7 +568,9 @@ copy. A run record and a history row are written into the set (the row's
 source and destination are both the set). The Copy and Metadata rows of
 the result read NONE: nothing was copied, so there is nothing to compare
 sizes and times with. A set whose history names no reference record is
-refused.
+refused, and so is one whose evidence directory is a junction, a symbolic
+link or a mounted volume (by `/relocate` too): its target would be verified,
+not the set. A copy from such a set goes on, with a warning.
 
 `/relocate` moves a set to a new location on the same volume: the SOURCE
 prompt (a set), then the new location (a full path that doesn't exist yet,
@@ -654,12 +673,15 @@ robocopy's own ETA lines with the plain output.
   flushes the rest. Elevated, Windows' file cache holds the copied files
   too (backup mode), so hashing may not reach the drive at all.
 - Prove that a destination is outside *raw* evidence (a directory with
-  no custody files above it) under another path for it. A destination
+  no custody files above it) by every path. A destination
   inside a set is refused at any depth and by any path; for raw evidence
   a destination below a directory named like the evidence directory is
   refused (which also refuses a lab directory that merely shares the
-  name: give another location); a share rooted inside the evidence
-  directory, whose path never shows that name, isn't recognised.
+  name: give another location), and so is one below a directory with the
+  source's file ID and volume serial number (which also refuses the same
+  place on a clone of its volume). A share or a drive letter that starts
+  below the evidence directory isn't recognised, because its path never
+  passes that directory. A file ID that can't be read is a warning.
 - Remove its probe file from a destination set directory it can't list.
   Elevated, an empty drive or share root that denies the account listing
   reads as empty, so the probe file is created there but can't be found:
@@ -711,8 +733,8 @@ robocopy's own ETA lines with the plain output.
   Y) without the live display: the console stays at UTF-8 (65001) until
   `chcp` sets it back or the window is closed.
 
-Opening the CSVs in Excel can evaluate cells that start with `=`; open them
-as text, imported as UTF-8. Seals have CRLF line endings: convert them before
+Opening the CSVs in a spreadsheet can evaluate cells that start with `=`:
+import them as UTF-8, every column as text. Seals have CRLF line endings: convert them before
 `sha256sum -c`.
 
 ## Contributing

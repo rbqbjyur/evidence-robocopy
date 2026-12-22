@@ -5,6 +5,53 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.10.0 - Unreleased
+
+### Added
+- A copy of raw evidence compares the source's file ID with those of the
+  destination set directory and of each directory above it, and refuses a
+  match on the same volume serial number, or on one that can't be told.
+  Until now a destination inside the source was taken when its path didn't
+  show the evidence directory's name (a `subst` letter or a second share
+  that starts at it), and the copy ran into the source. A file ID that can't
+  be read is a warning. A share or a drive letter that starts below the
+  evidence directory still isn't recognised (README, "What it does not do").
+
+### Changed
+- A copy of raw evidence refuses a destination reached through a junction or
+  a symbolic link, and a junction or a symbolic link given as the source: a
+  destination inside the source can't be told through one, and a copy ran
+  into its source that way. Give the directory's own path.
+- Sizes are in KiB, MiB, GiB and TiB with two decimals (before, MB and GB
+  with one): in the messages about free space and the FAT32 file size limit,
+  where byte counts stay in full and the size in brackets now starts at
+  1,024 bytes (before, at a million), and in the live display's copy line,
+  each size with its own unit (`1.23 GiB of 4.50 GiB`).
+- README: the advice on opening the CSVs is for any spreadsheet (before, for
+  Excel alone): import them as UTF-8, every column as text.
+
+### Fixed
+- With the Windows Time service stopped, a run ended in a syntax error
+  before the copy. It goes on, with the warning that the clock's status
+  couldn't be read.
+- UTC times were worked out with the registry's offset (`ActiveTimeBias`)
+  alone, and were wrong, with no warning, where Windows was running with
+  another. A run now uses the offset Windows is running with (`w32tm /tz`),
+  and warns when the registry's differs, naming both. The registry's is used
+  only where the running one can't be read, with a warning that says so.
+- An update check answered with something other than GitHub's redirect (a
+  captive portal's page) ended the run in the same way. It goes on, with the
+  warning that the answer named no release.
+- A junction, a symbolic link or a mounted volume in place of the
+  destination's evidence directory is refused. Until now the evidence was
+  written to and verified at its target, outside the set, and the run passed.
+- `/check` and `/relocate` refuse a set whose evidence directory is a
+  junction, a symbolic link or a mounted volume. Until now they verified its
+  target, outside the set, and could pass. A copy from such a set goes on,
+  with a warning, and isn't offered the move to the new location instead.
+- The live display's copy bar no longer overflows within a single file of
+  over 21 TB.
+
 ## 2.9.4 - 2026-11-15
 
 The project is now called menard. The script keeps its name,
