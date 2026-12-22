@@ -139,9 +139,9 @@ the result block play at real speed.
   *The result block: the verdict and each check.*
 
 - **Warnings up front.** Before copying, everything to be wary of is listed
-  in one **Warnings** section at the top of the log header, and repeated in
-  the summary: the machine may sleep or hibernate, or its power settings
-  can't be read; the clock's last synchronisation is older than 7 days or
+  in one **Warnings** section of the log header, after the run's settings,
+  and repeated in the summary: the machine may sleep or hibernate, or its
+  power settings can't be read; the clock's last synchronisation is older than 7 days or
   isn't known, or its status can't be read; the offset from UTC that Windows
   is running with and the registry's differ, or one can't be read (both are
   named, with the one used); the destination is FAT32/FAT; a copy pass
@@ -426,14 +426,15 @@ C:\Evidence\CASE18601\                      case directory (D4)
 Each run writes a **run record**, `evidence-robocopy-records\<run UTC>\`,
 with every file named `evidence-robocopy_<run UTC>…`:
 
-- `evidence-robocopy_<UTC>.log`: the warnings, then a header in three
-  sections (environment: script version, path and SHA-256, host, user,
-  Windows version, encoding, elevation, UTC start, local offset, time source
-  and last sync, options, whether questions were answered at the console or
-  by `/yes-to-all`; source: set and evidence directories, the rule that
-  chose them, volume label, serial and file system, reference record,
-  history, previous run, each housekeeping item skipped at a drive root;
-  destination: the same, and this run's record), the robocopy output with
+- `evidence-robocopy_<UTC>.log`: a header (UTC start, host, Windows version,
+  account, mode, script version and SHA-256, the log's path; then the
+  script's path, whether questions were answered at the console or by
+  `/yes-to-all`, local offset, time source and last sync, the account's SID,
+  elevation, encoding, options; the warnings; source: set and evidence
+  directories, the rule that chose them, volume label, serial and file
+  system, reference record, history, previous run, each housekeeping item
+  skipped at a drive root; destination: the same, and this run's record;
+  the runs in the history), the robocopy output with
   exact byte sizes, problems as they are found, and the summary.
   Robocopy's Started/Ended and ERROR times are local; its per-file times
   are UTC.
