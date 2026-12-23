@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 2.11.0 - Unreleased
+
+### Fixed
+- The history written beside the evidence was read back against a working
+  copy in TEMP that nothing had checked. With TEMP full, or that copy
+  unreadable, at that moment, the history could be written empty or cut
+  short and the run still end in PASS ("Record written: PASS"). The evidence,
+  the hash records and the sealed run record, with its complete history,
+  weren't affected. The working copy must now be whole, and so must the seal
+  file; otherwise the run ends in FAIL. In every version since 2.0.0.
+
 ## 2.10.0 - 2026-12-23
 
 ### Known issues
