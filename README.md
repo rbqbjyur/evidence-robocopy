@@ -697,10 +697,10 @@ are shown under their counts; the plain output lists them all.
   reaches such files only when the account holds the backup privilege on
   the server.
 - Hash a file whose full path, on the source or on the destination, is
-  longer than 4,000 characters: robocopy copies it, but cmd can't carry
-  such a path, so the run fails and names the file by the first 200
-  characters of its path. No mainstream system makes paths this long
-  (Linux stops at 4,096 bytes, macOS at 1,024).
+  longer than about 4,000 characters: robocopy copies it, but cmd and its
+  tools can't carry such a path, so the run fails, without naming the file.
+  No mainstream system makes paths this long (Linux stops at 4,096 bytes,
+  macOS at 1,024).
 - Flush file-system metadata or a drive's own write cache: file contents
   are written unbuffered, but only ejecting or dismounting the drive
   flushes the rest. Elevated, Windows' file cache holds the copied files
