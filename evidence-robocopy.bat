@@ -74,7 +74,7 @@ rem ============================== CONFIG =====================================
 
 rem Version: plain MAJOR.MINOR.PATCH only (the script check compares them).
 set "TOOL_NAME=evidence-robocopy"
-set "TOOL_VERSION=2.10.0"
+set "TOOL_VERSION=2.11.0"
 rem The project's name (owner, 2026-11-15) and its tagline, for a person
 rem to read: the banner (its art and its Script line) and the help's
 rem first line. TOOL_NAME names this script wherever a record or a temporary
@@ -7190,8 +7190,9 @@ rem which the run record's own check reports (warn, fail).
 if not exist "%row_sealed_history%" if "%history_check_mode%"=="quiet" set "history_check_problem=1"
 if not exist "%row_sealed_history%" exit /b 0
 set "row_pending_text=see %RECORD_FILE_PREFIX%%row_run%.sha256"
-call :write_history_with_seal row_sealed_history row_pending_text row_seal temp_history_filled
-call :history_starts_with history_check_history temp_history_filled && exit /b 0
+rem A copy cut short would still be the history's beginning, so only a whole
+rem one is compared.
+call :write_history_with_seal row_sealed_history row_pending_text row_seal temp_history_filled && call :history_starts_with history_check_history temp_history_filled && exit /b 0
 set "finding=Run records: run %row_run%'s sealed history doesn't match the history this run continues, up to that run."
 call :history_problem finding
 exit /b 0
@@ -7554,7 +7555,11 @@ endlocal & exit /b 0
 
 :write_history_with_seal  sourceFileVar  pendingTextVar  sealVar  outFileVar
 rem Write a copy of a history with the pending seal text (only ever in its
-rem newest row) replaced by that seal's SHA-256.
+rem newest row) replaced by that seal's SHA-256. Exit 0 only once the copy is
+rem whole: it has the history's size, changed by the one text replaced. Exit
+rem 1 when the history couldn't be read, holds no pending seal text, or the
+rem copy was cut short (TEMP full): until 2.11.0 that wasn't told, so an empty
+rem copy could be written beside the evidence and pass as read back.
 setlocal EnableDelayedExpansion
 set "history_source_file=!%~1!"
 set "history_pending_text=!%~2!"
@@ -7567,7 +7572,21 @@ for /f "tokens=1* delims=:" %%A in ('2^>nul "%tool_findstr%" /n "^" "%temp_custo
     set "history_line=%%B"
     call :append_history_line_with_seal
 )
+set "history_whole_size=0"
+for %%A in ("%temp_custody_copy%") do set "history_whole_size=%%~zA"
+call :strlen history_pending_text pending_text_length
+call :strlen history_seal_sha256 seal_sha256_length
+set /a "history_out_size=history_whole_size - pending_text_length + seal_sha256_length"
+call :file_has_size history_out_file %history_out_size% || (endlocal & endlocal & exit /b 1)
 endlocal & endlocal & exit /b 0
+
+:file_has_size  pathVar  byteCount
+rem Exit 0 if the file is there and has exactly this many bytes: what was
+rem appended to a file in TEMP is all in it. A failed append sets no error a
+rem caller could test.
+setlocal EnableDelayedExpansion
+for %%A in ("!%~1!") do if "%%~zA"=="%~2" (endlocal & exit /b 0)
+endlocal & exit /b 1
 
 :append_history_line_with_seal
 rem (:write_history_with_seal) one line, in history_line, with the pending
@@ -8106,7 +8125,8 @@ rem run_seal_sha256, and seal_incomplete=1 if any record file
 rem or the seal itself couldn't be hashed, or (2.8.0, :check_record_files)
 rem a file the run must have written is missing or empty, or staging holds
 rem a file no row of RECORD_FILES names, or (2.8.2, :write_history) the
-rem history continued wasn't copied unchanged: :publish_records then writes
+rem history continued wasn't copied unchanged, or (2.11.0) the seal file
+rem doesn't hold every line written into it: :publish_records then writes
 rem nothing and the run fails (owner, 2026-10-16), since a run record whose
 rem seal doesn't cover it would fail every later copy. Console only from
 rem here: the log is complete and is being sealed.
@@ -8122,6 +8142,7 @@ if defined history_staging_problem call :report_history_not_copied
 setlocal EnableDelayedExpansion
 set "sealed_count=0"
 set "seal_expected_count=0"
+set "seal_expected_size=0"
 for %%R in (%RECORD_FILES%) do for %%F in (!RECORD_FILE_%%R_VAR!) do (
     if defined %%F if exist "!%%F!" (
         set /a "seal_expected_count+=1"
@@ -8130,8 +8151,10 @@ for %%R in (%RECORD_FILES%) do for %%F in (!RECORD_FILE_%%R_VAR!) do (
         call :get_sha256 record_path record_sha256
         for %%N in ("!record_path!") do set "record_name=%%~nxN"
         if defined record_sha256 (
-            >>"!staged_seal_path!" echo(!record_sha256! *!record_name!
-            set /a "sealed_count+=1"
+            set "seal_line=!record_sha256! *!record_name!"
+            >>"!staged_seal_path!" echo(!seal_line!
+            call :strlen seal_line seal_line_length
+            set /a "sealed_count+=1, seal_expected_size+=seal_line_length + 2"
         ) else (
             set "msg=[FAIL] Could not hash !record_name! for the seal."
             call :show_write_back_problem msg
@@ -8143,6 +8166,11 @@ if !sealed_count! neq !seal_expected_count! set "incomplete=1"
 if defined record_files_problem set "incomplete=1"
 if defined history_staging_problem set "incomplete=1"
 if !sealed_count! equ 0 (endlocal & set "seal_incomplete=1" & exit /b 0)
+call :file_has_size staged_seal_path !seal_expected_size! || (
+    set "incomplete=1"
+    set "msg=[FAIL] The seal file doesn't hold every line written into it (TEMP is full, or the file couldn't be written)."
+    call :show_write_back_problem msg
+)
 set "seal_sha256="
 call :get_sha256 staged_seal_path seal_sha256
 if not defined seal_sha256 set "incomplete=1"
@@ -8430,9 +8458,10 @@ rem be completed), the history this run continued, unchanged, so the
 rem destination's history still matches the run records copied there. A
 rem quick overview, never relied on: each run checks it against the sealed
 rem run records. It replaces the one already there (/is /it); a continued
-rem history whose copy isn't the one checked before the copy (2.8.2) is
-rem not written, and the destination's is left as it is.
-if "%~1"=="new" call :write_history_with_seal staged_history_path pending_seal_text run_seal_sha256 staged_root_history_path
+rem history whose copy isn't the one checked before the copy (2.8.2), or a new
+rem one that isn't whole in staging (2.11.0), is not written, and the
+rem destination's is left as it is.
+if "%~1"=="new" call :write_history_with_seal staged_history_path pending_seal_text run_seal_sha256 staged_root_history_path || goto publish_root_history_not_whole
 if "%~1"=="continued" copy /b "%history_base_path%" "%staged_root_history_path%" >nul 2>&1
 if "%~1"=="continued" call :history_copy_is_unchanged staged_root_history_path || goto publish_root_history_not_copied
 set /a "record_count+=1"
@@ -8443,8 +8472,14 @@ set "publish_from=%staged_root_dir%"
 set "publish_to_with_backslash=%destination_set_with_backslash%"
 call :check_record_in_destination record_name publish_from publish_to_with_backslash
 exit /b 0
-:publish_root_history_not_copied
+:publish_root_history_not_whole
 rem Counted as a file not written: the write-back fails.
+set /a "record_count+=1"
+set "msg=[FAIL] The history with this run's seal in it couldn't be made whole in TEMP (TEMP is full, or this run's sealed history there couldn't be read or lacks this run's row), so the history beside the evidence in the destination (%HISTORY_FILE_NAME%) was not written."
+call :show_write_back_problem msg
+exit /b 0
+:publish_root_history_not_copied
+rem As :publish_root_history_not_whole.
 set /a "record_count+=1"
 set "msg=[FAIL] The history this run continued couldn't be copied unchanged (it couldn't be read, or it changed after it was checked before the copy), so the history beside the evidence in the destination was not replaced."
 call :show_write_back_problem msg
