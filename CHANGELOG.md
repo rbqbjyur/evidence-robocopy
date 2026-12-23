@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   affected. A listing cut short now fails the run (for the links left behind:
   a warning). Not new in 2.10.0.
 
+### Removed
+- A file whose path is too long for cmd and its tools (over about 4,000
+  characters) is no longer named in the log and the summary. The run still
+  fails: the files listed are counted against those hashed, and the hash
+  record's rows after sorting. Until now the limit was a full path of exactly
+  4,000 characters; a file just over it that can be hashed and recorded on
+  both sides is now verified like any other.
+
 ## 2.10.0 - 2026-12-23
 
 ### Known issues

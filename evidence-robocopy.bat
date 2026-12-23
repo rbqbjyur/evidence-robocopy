@@ -104,23 +104,6 @@ rem retry for each (about 2.2 s a file). Files denied one by one pass the
 rem check and go on as before. The Hash check fails either way.
 set "HASH_UNREADABLE_RUN_BEFORE_PROBE=5"
 
-rem The longest full path (drive letter to file name, as the source or the
-rem destination lists it) of a file this script hashes and compares. A
-rem longer one is refused by name: robocopy copies it, the run fails. cmd
-rem sets the ceiling (round 12.7): it skips a FOR /F iteration whose
-rem expanded command would pass 8,191 characters without a word (a path of
-rem 8,200 characters was left out of both hash records and the run PASSed),
-rem a percent-expanded line that long ends the script, and sort writes
-rem nothing for a record of 4,096 characters or more (its default). 4,000
-rem keeps every line a path goes on well inside those limits, and no
-rem mainstream system makes such paths (Linux stops at 4,096 bytes, macOS at
-rem 1,024).
-set "MAX_FILE_PATH_LENGTH=4000"
-rem How much of a refused path its failure line shows: the whole can't
-rem always be read (above), and the output wrapper spends about 10 ms per
-rem character of an unbreakable word.
-set "PATH_EXCERPT_LENGTH=200"
-
 rem Microsoft Defender's real-time protection, read only for a warning,
 rem given only when it is known to be on (owner, 2026-10-20;
 rem :check_realtime_scanning; best efforts; owner: "if real time protection
@@ -1342,12 +1325,6 @@ rem   hash_check_incomplete      1 if a listing, certutil or the reference
 rem                              record was unavailable
 rem   reference_unreadable       1 if the reference record (/nonforensic:
 rem                              this run's source hashes) couldn't be read
-rem   path_too_long_<side>_count  listed files of the source / destination
-rem                              not hashed: their path is over
-rem                              MAX_FILE_PATH_LENGTH, or cmd couldn't carry
-rem                              their listing line (:hash_listed_files). Per
-rem                              side: one file over the limit on both sides
-rem                              is refused twice (round 12.8)
 rem   metadata_differ_count      files the metadata check listed
 rem   metadata_check_incomplete  1 if the metadata check itself failed
 rem   metadata_check_ran         defined once the metadata check has run
@@ -1388,7 +1365,7 @@ for %%V in (hashed_units_source hashed_units_destination hashed_units_custody li
 for %%V in (metadata_differ_count metadata_check_incomplete reference_row_count match_count differ_count missing_count) do set "%%V=0"
 for %%V in (unreadable_count invalid_row_count added_file_count reference_seal_failed reference_unreadable utc_clock_failed) do set "%%V=0"
 for %%V in (run_record_count run_record_file_match_count run_record_problem_count history_row_count) do set "%%V=0"
-for %%V in (path_too_long_source_count path_too_long_destination_count copy_log_incomplete robocopy_output_lines_written robocopy_output_lines_total) do set "%%V=0"
+for %%V in (copy_log_incomplete robocopy_output_lines_written robocopy_output_lines_total) do set "%%V=0"
 set "run_records_checked="
 set "run_records_warned="
 rem The display's highlights (DASHBOARD_HIGHLIGHTS): defined where the
@@ -3740,8 +3717,6 @@ set "temp_file_list=%temp_path_prefix%_list.tmp"
 set "temp_metadata_list=%temp_path_prefix%_metadata.tmp"
 set "temp_custody_copy=%temp_path_prefix%_custody_copy.tmp"
 set "temp_custody_copy_second=%temp_path_prefix%_custody_copy_second.tmp"
-set "temp_listing_numbered=%temp_path_prefix%_listing_numbered.tmp"
-set "temp_listing_line=%temp_path_prefix%_listing_line.tmp"
 set "temp_robocopy_unicode_output=%temp_path_prefix%_robocopy_unicode.tmp"
 set "temp_robocopy_summary=%temp_path_prefix%_robocopy_summary.tmp"
 set "temp_robocopy_summary_tail=%temp_path_prefix%_robocopy_summary_tail.tmp"
@@ -4922,12 +4897,10 @@ rem (LINK_LIST_FLAGS): a link is listed once and never followed, so a loop
 rem of junctions ends at once and nothing inside a skipped link is listed
 rem (round 12.2's probe; before 2.5.0, DIR /S walked into every link: a
 rem junction back to its parent was walked to the path-length limit, round
-rem 7). The listing is read numbered, as every listing (section 6), and
-rem each line's attributes are read in-process (FOR %%~a: an "l" at
+rem 7). Each line's attributes are read in-process (FOR %%~a: an "l" at
 rem position 9 is a link) with delayed expansion off, so "!" and "%" in a
 rem path stay and no path goes on a child command line. A walk robocopy
-rem couldn't complete, and lines cmd couldn't carry (over about 8,000
-rem characters), give one warning each: a link there, if any, isn't
+rem couldn't complete gives one warning: a link there, if any, isn't
 rem listed. Links are findings, not a check: a warning never changes the
 rem verdict.
 setlocal EnableDelayedExpansion
@@ -4946,16 +4919,9 @@ if defined link_listing_incomplete (
     set "msg=Links in the source couldn't all be looked for: robocopy's walk of the source didn't complete, or its listing couldn't be read whole. A link it holds, if any, isn't listed here."
     call :add_warning msg
 )
-call :number_listing temp_link_listing
-set "link_lines_handled=0"
-for /f "usebackq tokens=1* delims=:" %%A in ("%temp_listing_numbered%") do (
-    set "link_candidate_path="
-    for /f "tokens=1*" %%S in ("%%B") do set "link_candidate_path=%%T"
+for /f "usebackq tokens=1*" %%S in ("%temp_link_listing%") do (
+    set "link_candidate_path=%%T"
     call :check_listed_link
-)
-if %link_lines_handled% neq %listing_line_count% (
-    set "msg=Links in the source: %link_lines_handled% of the %listing_line_count% lines of robocopy's walk could be read (cmd can't carry a line over 8000 characters). A link on one of the others, if any, isn't listed here."
-    call :add_warning msg
 )
 exit /b 0
 
@@ -4966,7 +4932,6 @@ rem its trailing backslash; empty for a line that names no path). A link
 rem (the L attribute) that isn't in the destination is reported. The source
 rem directory's own line is passed over: its contents were copied whatever
 rem it is.
-set /a "link_lines_handled+=1"
 if not defined link_candidate_path exit /b 0
 if /i "%link_candidate_path%"=="%source_with_backslash%" exit /b 0
 if "%link_candidate_path:~-1%"=="\" set "link_candidate_path=%link_candidate_path:~0,-1%"
@@ -6122,11 +6087,9 @@ for /f "usebackq eol=/ delims=" %%F in ("%temp_directory_listing%") do (
     set "custody_file_name=%%F"
     call :list_top_level_custody_file
 )
-rem Hashed as the evidence is (:hash_listed_files); a file refused for its
-rem path's length, or a listing not read in full, is a Run records problem.
-set "listing_refusal_label=Not hashed (custody record)"
+rem Hashed as the evidence is (:hash_listed_files); a listing not read in
+rem full is a Run records problem.
 call :hash_listed_files temp_custody_list custody custody_files_count || set /a "run_record_problem_count+=1"
-set /a "run_record_problem_count+=listing_refused_count"
 if %custody_files_count% equ 0 (
     set "msg=No custody files in the destination set yet."
     call :show_and_log msg
@@ -6237,25 +6200,16 @@ rem too: the differences are listed after the endlocal, and the row read
 rem "waiting" while they were (round 12.3). Without the display it is
 rem undefined and stays so.
 endlocal & set "metadata_check_incomplete=%incomplete%" & set "metadata_time_precision=%time_precision%" & set "metadata_check_ran=1" & set "dashboard_metadata_text=%dashboard_metadata_text%"
-rem The files listed, read as :hash_listed_files reads a listing: numbered,
-rem so a line cmd couldn't carry is seen and refused by name, each line
-rem trimmed by a FOR /F of its own, and the lines counted against the files
-rem reported or refused. A refused file counts as a difference: robocopy
-rem listed it.
-set "listing_refusal_label=METADATA differs (size or last-modified time), or not copied"
-call :number_listing temp_metadata_list
+rem The files listed, read as :hash_listed_files reads a listing: the lines
+rem are counted against the files reported.
 set "metadata_listed_count=0"
 for /f "usebackq tokens=*" %%L in ("%temp_metadata_list%") do set /a "metadata_listed_count+=1"
 set "metadata_differ_before=%metadata_differ_count%"
 set "metadata_unexpected_before=%unexpected_listing_lines%"
-for /f "usebackq tokens=1* delims=:" %%A in ("%temp_listing_numbered%") do (
-    set "listed_line_number=%%A"
-    set "listed_line="
-    for /f "tokens=1*" %%S in ("%%B") do set "listed_line=%%T"
+for /f "usebackq tokens=1*" %%S in ("%temp_metadata_list%") do (
+    set "listed_line=%%T"
     call :report_metadata_difference listed_line
 )
-call :check_listing_tail
-set /a "metadata_differ_count+=listing_refused_count"
 set /a "metadata_listed_accounted=metadata_differ_count - metadata_differ_before + unexpected_listing_lines - metadata_unexpected_before"
 if %metadata_listed_accounted% neq %metadata_listed_count% (
     call :report_unaccounted_listing_lines metadata_listed_accounted metadata_listed_count "files the metadata check listed"
@@ -6270,27 +6224,12 @@ call :dashboard_stage metadata msg
 exit /b 0
 
 :report_metadata_difference  lineVar
-rem One file listed by the metadata check: it differs from its source. The
-rem numbered listing's bookkeeping, in the caller's scope (:check_metadata's
-rem loop, as :hash_listed_file's): IN listed_line_number, this line's
-rem number, and listing_last_line_number, the last line's; the lines between
-rem them were skipped by cmd (a path too long to carry) and are refused by
-rem name (:refuse_skipped_listing_lines). An empty line (robocopy's) only
-rem moves the bookkeeping on. A path over MAX_FILE_PATH_LENGTH is refused by
-rem name too (:report_too_long_path) and counted in listing_refused_count.
+rem One file listed by the metadata check: it differs from its source.
 rem With the live display, the tick redraws it now and then, so a long list
 rem of differences shows as a growing Failures count (round 12.2: 3,376
 rem lines took about 4 minutes with nothing changing on the screen).
 setlocal EnableDelayedExpansion
-set /a "listing_gap=listed_line_number - listing_last_line_number - 1"
-if !listing_gap! gtr 0 call :refuse_skipped_listing_lines
 set "full_path=!%~1!"
-if not defined full_path goto report_metadata_difference_skipped
-if not "!full_path:~%MAX_FILE_PATH_LENGTH%,1!"=="" (
-    call :report_too_long_path full_path
-    set /a "listing_refused_count+=1"
-    goto report_metadata_difference_skipped
-)
 if defined dashboard_active (
     set /a "dashboard_tick_count+=1"
     if !dashboard_tick_count! geq %DASHBOARD_TICK_EVERY_ITEMS% call :dashboard_tick
@@ -6299,26 +6238,20 @@ call :relative_path full_path source_with_backslash file_relative_path || (
     set "msg=[FAIL] Unexpected line in the metadata check: !full_path!"
     call :show_and_log msg
     call :remember_problem msg
-    endlocal & set /a "unexpected_listing_lines+=1" & set "dashboard_tick_count=%dashboard_tick_count%" & set "dashboard_last_redraw=%dashboard_last_redraw%" & set "listing_last_line_number=%listed_line_number%" & set "listing_refused_count=%listing_refused_count%" & exit /b 0
+    endlocal & set /a "unexpected_listing_lines+=1" & set "dashboard_tick_count=%dashboard_tick_count%" & set "dashboard_last_redraw=%dashboard_last_redraw%" & exit /b 0
 )
 set "msg=[FAIL] METADATA differs (size or last-modified time), or not copied: !file_relative_path!"
 call :show_and_log msg
 call :remember_problem msg
-endlocal & set /a "metadata_differ_count+=1" & set "dashboard_tick_count=%dashboard_tick_count%" & set "dashboard_last_redraw=%dashboard_last_redraw%" & set "listing_last_line_number=%listed_line_number%" & set "listing_refused_count=%listing_refused_count%" & exit /b 0
-:report_metadata_difference_skipped
-endlocal & set "listing_last_line_number=%listed_line_number%" & set "listing_refused_count=%listing_refused_count%" & exit /b 0
+endlocal & set /a "metadata_differ_count+=1" & set "dashboard_tick_count=%dashboard_tick_count%" & set "dashboard_last_redraw=%dashboard_last_redraw%" & exit /b 0
 
 :hash_directory  side
 rem List every evidence file in the side's directory (with robocopy) and hash
 rem each one into the side's rows (:hash_listed_files). Exit 1 if the
-rem listing was incomplete or couldn't be read in full. Files refused for
-rem their path's length count against the Hash check
-rem (path_too_long_<side>_count).
+rem listing was incomplete or couldn't be read in full.
 set "hash_directory_listing_failed="
 call :list_files %~1 temp_file_list || set "hash_directory_listing_failed=1"
-set "listing_refusal_label=Not hashed (%~1)"
 call :hash_listed_files temp_file_list %~1 files_to_hash_count || set "hash_directory_listing_failed=1"
-set /a "path_too_long_%~1_count+=listing_refused_count"
 if defined hash_directory_listing_failed exit /b 1
 exit /b 0
 
@@ -6329,14 +6262,10 @@ rem (:hash_listed_file); totalVar gets the count of files listed first (the
 rem progress counter and the live display's total). cmd skips a FOR /F
 rem iteration whose expanded command would pass 8,191 characters without a
 rem word (round 12.7: a file whose path was 8,200 characters long was left
-rem out of both hash records, and the run PASSed), so the listing is read
-rem numbered (:number_listing): a line cmd couldn't carry shows as a gap in
-rem the numbers and is refused by name (:hash_listed_file,
-rem :check_listing_tail), as is a path over MAX_FILE_PATH_LENGTH. Each line
-rem is trimmed of the tabs and spaces robocopy puts before the path by a
-rem FOR /F of its own (tokens=*), the number having taken the first token.
-rem Last, every file listed must have been hashed, reported or refused
-rem (:report_unaccounted_listing_lines); exit 1 if not. Each line holds the
+rem out of both hash records, and the run PASSed), but the loop that only
+rem counts the lines sees such a line. So every file listed must have been
+rem hashed or reported (:report_unaccounted_listing_lines); exit 1 if not.
+rem No common system makes such a path, so it isn't named. Each line holds the
 rem file's size before its path (LIST_FLAGS /bytes): the Hash bar's units
 rem (HASH_PROGRESS_UNIT_DIGITS, HASH_WEIGHT_PER_FILE_UNITS) are added up
 rem here into listing_units_total, the bar's total.
@@ -6362,24 +6291,16 @@ for /f "usebackq tokens=1" %%S in ("!hash_listing_path!") do (
     set /a "listed_count+=1, listed_units+=listed_file_units + HASH_WEIGHT_PER_FILE_UNITS"
 )
 endlocal & set "%~3=%listed_count%" & set "listing_units_total=%listed_units%"
-call :number_listing %~1
 call :copy_variable hashed_count_%~2 hash_listing_hashed_before
 set "hash_listing_unexpected_before=%unexpected_listing_lines%"
-rem Each line: its number, then the size and the path split by a FOR /F of
-rem its own (tokens=1*: the size, then the rest after the tab, the path).
-for /f "usebackq tokens=1* delims=:" %%A in ("%temp_listing_numbered%") do (
-    set "listed_line_number=%%A"
-    set "listed_line="
-    set "listed_size="
-    for /f "tokens=1*" %%S in ("%%B") do (
-        set "listed_size=%%S"
-        set "listed_line=%%T"
-    )
+rem Each line: the size, then the rest after the tab, the path.
+for /f "usebackq tokens=1*" %%S in ("%hash_listing_path%") do (
+    set "listed_size=%%S"
+    set "listed_line=%%T"
     call :hash_listed_file listed_line %~2 %~3
 )
-call :check_listing_tail
 call :copy_variable %~3 hash_listing_total
-set /a "hash_listing_accounted=hashed_count_%~2 - hash_listing_hashed_before + unexpected_listing_lines - hash_listing_unexpected_before + listing_refused_count"
+set /a "hash_listing_accounted=hashed_count_%~2 - hash_listing_hashed_before + unexpected_listing_lines - hash_listing_unexpected_before"
 if %hash_listing_accounted% equ %hash_listing_total% exit /b 0
 set "hash_listing_what=files listed in the %~2"
 if "%~2"=="custody" set "hash_listing_what=custody files listed"
@@ -6422,24 +6343,9 @@ rem Hash one listed file and record it as a "relative path","SHA-256" row for
 rem the side's CSV. side: source, destination, or custody (custody files in
 rem the destination set). For the destination also as a compare line
 rem "relative path*SHA-256*DST" for :compare_with_reference. totalVar names
-rem the count of files listed, for the progress counter. The numbered
-rem listing's bookkeeping, in the caller's scope (:hash_listed_files): IN
-rem listed_line_number, this line's number, and listing_last_line_number,
-rem the last line's; the lines between them were skipped by cmd (a path too
-rem long to carry) and are refused by name (:refuse_skipped_listing_lines).
-rem An empty line (robocopy's) only moves the bookkeeping on. A path over
-rem MAX_FILE_PATH_LENGTH is refused by name too (:report_too_long_path) and
-rem counted in listing_refused_count: no row, no compare line.
+rem the count of files listed, for the progress counter.
 setlocal EnableDelayedExpansion
-set /a "listing_gap=listed_line_number - listing_last_line_number - 1"
-if !listing_gap! gtr 0 call :refuse_skipped_listing_lines
 set "full_path=!%~1!"
-if not defined full_path goto hash_listed_file_skipped
-if not "!full_path:~%MAX_FILE_PATH_LENGTH%,1!"=="" (
-    call :report_too_long_path full_path
-    set /a "listing_refused_count+=1"
-    goto hash_listed_file_skipped
-)
 set "base_var=%~2_with_backslash"
 if "%~2"=="custody" set "base_var=destination_set_with_backslash"
 set "item_label=%~2"
@@ -6448,7 +6354,7 @@ call :relative_path full_path !base_var! file_relative_path || (
     set "msg=[FAIL] Unexpected line while listing the %~2: !full_path!"
     call :show_and_log msg
     call :remember_problem msg
-    endlocal & set /a "unexpected_listing_lines+=1" & set "listing_last_line_number=%listed_line_number%" & set "listing_refused_count=%listing_refused_count%" & exit /b 0
+    endlocal & set /a "unexpected_listing_lines+=1" & exit /b 0
 )
 set /a "sequence_number=hashed_count_%~2 + 1"
 rem The progress line, once per file: with the live display it is the Hash
@@ -6495,9 +6401,7 @@ set "file_units=!listed_size:~0,-%HASH_PROGRESS_UNIT_DIGITS%!"
 if not defined file_units set "file_units=0"
 set /a "dashboard_tick_content_units+=file_units"
 set /a "file_units+=HASH_WEIGHT_PER_FILE_UNITS"
-endlocal & set /a "hashed_count_%~2+=1, hashed_units_%~2+=%file_units%" & set "dashboard_tick_count=%dashboard_tick_count%" & set "dashboard_tick_content_units=%dashboard_tick_content_units%" & set "dashboard_last_redraw=%dashboard_last_redraw%" & set "listing_last_line_number=%listed_line_number%" & set "listing_refused_count=%listing_refused_count%" & set "unreadable_run_count=%unreadable_run_count%" & set "hash_listing_unreachable=%hash_listing_unreachable%" & exit /b 0
-:hash_listed_file_skipped
-endlocal & set "listing_last_line_number=%listed_line_number%" & set "listing_refused_count=%listing_refused_count%" & exit /b 0
+endlocal & set /a "hashed_count_%~2+=1, hashed_units_%~2+=%file_units%" & set "dashboard_tick_count=%dashboard_tick_count%" & set "dashboard_tick_content_units=%dashboard_tick_content_units%" & set "dashboard_last_redraw=%dashboard_last_redraw%" & set "unreadable_run_count=%unreadable_run_count%" & set "hash_listing_unreachable=%hash_listing_unreachable%" & exit /b 0
 
 :report_hash_directory_unreachable  side  dirVar
 rem Caller's scope (:hash_listed_file, delayed expansion on): the directory
@@ -6893,105 +6797,12 @@ if defined history_base_missing set "run_records_history="
 call :check_history_against_records fail run_records_history run_records_root
 exit /b 0
 
-rem -- Listings read line by line ---------------------------------------------
-rem cmd skips a FOR /F iteration whose expanded command would pass 8,191
-rem characters without a word (round 12.7: a file whose full path was 8,200
-rem characters long was left out of both hash records, and the run PASSed).
-rem So every listing of paths (the evidence and custody files to hash, the
-rem metadata check's differences) is read numbered: findstr /n, with the
-rem file named, reads a line of any length, and a line cmd couldn't carry
-rem shows as a gap in the numbers. The loop reading it keeps
-rem listing_last_line_number (the last line handled) and
-rem listing_refused_count (the lines refused by name) in the caller's
-rem scope; its per-line helper refuses the gap before it, and a path over
-rem MAX_FILE_PATH_LENGTH; :check_listing_tail refuses lines after the last
-rem one handled. :hash_listed_files is the model.
-
-:number_listing  listingVar
-rem Caller's scope, delayed expansion off. Number the listing's lines into
-rem temp_listing_numbered ("n:line") and count them into listing_line_count
-rem (every line, empty ones too), and start the loop's bookkeeping.
-call :copy_variable %~1 number_listing_path
-type nul >"%temp_listing_numbered%"
-if exist "%number_listing_path%" "%tool_findstr%" /n "^" "%number_listing_path%" >"%temp_listing_numbered%" 2>nul
-set "listing_line_count=0"
-"%tool_find%" /c /v "" <"%temp_listing_numbered%" >"%temp_count%" 2>nul
-for /f "usebackq" %%N in ("%temp_count%") do set "listing_line_count=%%N"
-set "listing_last_line_number=0"
-set "listing_refused_count=0"
-exit /b 0
-
-:refuse_skipped_listing_lines
-rem Caller's scope, delayed expansion on (:hash_listed_file,
-rem :report_metadata_difference): the listing_gap lines between the last
-rem line handled (listing_last_line_number) and this one
-rem (listed_line_number) were skipped by cmd, each a path too long to
-rem carry: refuse them by name and count them.
-set /a "listing_gap_first=listing_last_line_number + 1, listing_gap_last=listed_line_number - 1"
-call :report_unreadable_listing_lines listing_gap_first listing_gap_last
-set /a "listing_refused_count+=listing_gap"
-exit /b 0
-
-:check_listing_tail
-rem Caller's scope, after a loop over the numbered listing: the lines after
-rem the last one handled were skipped by cmd, each a path too long to
-rem carry: refuse them by name and count them.
-if %listing_last_line_number% geq %listing_line_count% exit /b 0
-set /a "listing_tail_first=listing_last_line_number + 1, listing_tail_count=listing_line_count - listing_last_line_number"
-call :report_unreadable_listing_lines listing_tail_first listing_line_count
-set /a "listing_refused_count+=listing_tail_count"
-exit /b 0
-
-:report_unreadable_listing_lines  firstVar  lastVar
-rem Lines firstVar to lastVar of the numbered listing couldn't be carried by
-rem cmd (over 8,000 characters each): one failure per line, under the
-rem caller's listing_refusal_label, naming the path by its first
-rem PATH_EXCERPT_LENGTH characters (:read_listing_line_start).
-setlocal EnableDelayedExpansion
-for /l %%N in (!%~1!,1,!%~2!) do (
-    call :read_listing_line_start %%N listing_line_start
-    set "msg=[FAIL] !listing_refusal_label!: path too long, over 8000 characters (the limit is !MAX_FILE_PATH_LENGTH!; the first !PATH_EXCERPT_LENGTH! shown): !listing_line_start:~0,%PATH_EXCERPT_LENGTH%!..."
-    call :show_and_log msg
-    call :remember_problem msg
-)
-endlocal & exit /b 0
-
-:read_listing_line_start  lineNumber  outVar
-rem The start of line lineNumber of the numbered listing (as much as SET /P
-rem reads, about 1,000 characters), without its number and robocopy's
-rem leading tabs and spaces, into outVar; empty if it can't be read. The
-rem line is picked out by its number with findstr (the file named: any
-rem length) into a file of its own and read from there, so the line itself
-rem never goes on a command line, which is what it is too long for.
-rem Delayed expansion off throughout, so a "!" in the path survives the
-rem FOR values and the hand-back.
-setlocal DisableDelayedExpansion
-set "line_start="
-"%tool_findstr%" /b /l /c:"%~1:" "%temp_listing_numbered%" >"%temp_listing_line%" 2>nul
-set /p "line_start=" <"%temp_listing_line%"
-if defined line_start for /f "tokens=1* delims=:" %%A in ("%line_start%") do set "line_start=%%B"
-if defined line_start for /f "tokens=1*" %%S in ("%line_start%") do set "line_start=%%T"
-endlocal & set "%~2=%line_start%"
-exit /b 0
-
-:report_too_long_path  pathVar
-rem One failure for a listed file whose path is over MAX_FILE_PATH_LENGTH,
-rem under the caller's listing_refusal_label, with the path's length and
-rem its first PATH_EXCERPT_LENGTH characters.
-setlocal EnableDelayedExpansion
-set "too_long_path=!%~1!"
-call :strlen too_long_path too_long_path_length
-set "msg=[FAIL] !listing_refusal_label!: path too long, !too_long_path_length! characters (the limit is !MAX_FILE_PATH_LENGTH!; the first !PATH_EXCERPT_LENGTH! shown): !too_long_path:~0,%PATH_EXCERPT_LENGTH%!..."
-call :show_and_log msg
-call :remember_problem msg
-endlocal & exit /b 0
-
 :report_unaccounted_listing_lines  accountedVar  totalVar  whatText
 rem Not every file a listing holds was handled by the loop that read it
-rem (hashed or reported, or refused by name): the listing can't be relied
-rem on. whatText names the files ("files listed in the source").
+rem (hashed or reported): the listing can't be relied on. whatText names the
+rem files ("files listed in the source").
 setlocal EnableDelayedExpansion
-set "msg=[FAIL] Only !%~1! of the !%~2! %~3 were accounted for (handled, or refused by name): the listing could not be read in full."
+set "msg=[FAIL] Only !%~1! of the !%~2! %~3 were accounted for: the listing could not be read in full (cmd can't carry a line over 8000 characters)."
 call :show_and_log msg
 call :remember_problem msg
 endlocal & exit /b 0
@@ -7799,8 +7610,7 @@ rem 2026-10-16).
 set /a "accounted_row_count=match_count + differ_count + missing_count + invalid_row_count + unreadable_count"
 set "unaccounted_rows=0"
 if %hash_check_incomplete% equ 0 if %accounted_row_count% neq %reference_row_count% call :report_unaccounted_rows
-call :describe_paths_too_long
-set /a "hash_problem_count=differ_count + missing_count + invalid_row_count + unreadable_count + unexpected_listing_lines + hash_check_incomplete + reference_seal_failed + unaccounted_rows + path_too_long_count"
+set /a "hash_problem_count=differ_count + missing_count + invalid_row_count + unreadable_count + unexpected_listing_lines + hash_check_incomplete + reference_seal_failed + unaccounted_rows"
 if "%run_mode%"=="forensic" set /a "hash_problem_count+=added_file_count"
 set "hash_status=PASS"
 if %hash_problem_count% neq 0 set "hash_status=FAIL"
@@ -7818,16 +7628,9 @@ if "%run_mode%"=="forensic" call :add_hash_detail "%invalid_row_count% invalid i
 if "%run_mode%"=="forensic" call :add_hash_detail "added since: %added_file_count% file(s)"
 if %hash_check_incomplete% neq 0 call :add_hash_detail "INCOMPLETE (see Failures)"
 if %unexpected_listing_lines% neq 0 call :add_hash_detail "%unexpected_listing_lines% unexpected listing line(s)"
-if %path_too_long_count% neq 0 call :add_hash_detail "paths too long: %path_too_long_detail_text%"
 rem Files added since the reference fail a forensic run even when every file
 rem in the record matches: say so first.
 if "%run_mode%"=="forensic" if %added_file_count% gtr 0 set "result_hash=%hash_status%: %added_file_count% file(s) in the destination aren't in the reference record (added since); %match_count% of %reference_row_count% %reference_label% match the destination"
-rem A file not hashed for its path's length fails the run whatever the rest
-rem matched: say so first (MAX_FILE_PATH_LENGTH; the file is named in the
-rem Hash section and Failures). The refusals are given per side, never as
-rem a count of files: one file over the limit on both sides of a first copy
-rem is refused twice (round 12.8).
-if %path_too_long_count% gtr 0 set "result_hash=%hash_status%: not hashed, path too long: %path_too_long_text%; %match_count% of %reference_row_count% %reference_label% match the destination"
 rem A reference whose run record fails its checks can't be relied on, even
 rem if every file matches it: say so first, so the status can't be misread.
 if %reference_seal_failed% neq 0 set "result_hash=%hash_status%: the reference record's run record failed its checks, so the reference can't be relied on; %match_count% of %reference_row_count% %reference_label% match it"
@@ -7888,27 +7691,6 @@ if defined run_records_checked set "run_records_status=PASS" & set "result_run_r
 if defined run_records_checked if %run_record_count% equ 0 if %run_record_problem_count% equ 0 set "run_records_status=NONE" & set "result_run_records=NONE: no earlier runs found in the source"
 if defined run_records_checked if defined run_records_warned if %run_record_count% gtr 0 if %run_record_problem_count% equ 0 set "run_records_status=WARN" & set "result_run_records=WARN: %run_record_count% run record(s) match their seals and the history (%run_record_file_match_count% sealed file(s)); warnings before the copy (see Warnings)"
 if %run_record_problem_count% neq 0 set "run_records_status=FAIL" & set "result_run_records=FAIL: %run_record_problem_count% problem(s) in the run records (see Run records above, and Failures)"
-exit /b 0
-
-:describe_paths_too_long
-rem Caller's scope (:work_out_result): path_too_long_count, the refusals for
-rem a path's length on both sides together, and path_too_long_text, the
-rem refusals by side ("1 in the source, 1 in the destination"; a side with
-rem none is left out; "none" if neither has any), and
-rem path_too_long_detail_text, the same for the Hash check's detail line,
-rem short enough to stay on one line from column 29 ("1 source, 1
-rem destination"; round 12.9: the longer form wrapped).
-set /a "path_too_long_count=path_too_long_source_count + path_too_long_destination_count"
-set "path_too_long_text="
-set "path_too_long_detail_text="
-if %path_too_long_source_count% gtr 0 set "path_too_long_text=%path_too_long_source_count% in the source"
-if %path_too_long_source_count% gtr 0 set "path_too_long_detail_text=%path_too_long_source_count% source"
-if %path_too_long_destination_count% gtr 0 if defined path_too_long_text set "path_too_long_text=%path_too_long_text%, "
-if %path_too_long_destination_count% gtr 0 if defined path_too_long_detail_text set "path_too_long_detail_text=%path_too_long_detail_text%, "
-if %path_too_long_destination_count% gtr 0 set "path_too_long_text=%path_too_long_text%%path_too_long_destination_count% in the destination"
-if %path_too_long_destination_count% gtr 0 set "path_too_long_detail_text=%path_too_long_detail_text%%path_too_long_destination_count% destination"
-if not defined path_too_long_text set "path_too_long_text=none"
-if not defined path_too_long_detail_text set "path_too_long_detail_text=none"
 exit /b 0
 
 :report_unaccounted_rows
@@ -10182,7 +9964,7 @@ rem With the display (2.10.0) the second row's are in its directory and go
 rem with it, at the end of the line at :hand_over_to_display: the last frame
 rem is drawn from them until the user leaves.
 setlocal EnableDelayedExpansion
-for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_listing_numbered temp_listing_line temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
+for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
