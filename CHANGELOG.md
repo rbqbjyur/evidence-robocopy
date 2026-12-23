@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the hash records and the sealed run record, with its complete history,
   weren't affected. The working copy must now be whole, and so must the seal
   file; otherwise the run ends in FAIL. In every version since 2.0.0.
+- A listing robocopy made in TEMP and the script then converted there wasn't
+  checked for being whole. With TEMP full at that moment, the metadata check
+  could report no differences where there were some; the SHA-256 check wasn't
+  affected. A listing cut short now fails the run (for the links left behind:
+  a warning). Not new in 2.10.0.
 
 ## 2.10.0 - 2026-12-23
 
