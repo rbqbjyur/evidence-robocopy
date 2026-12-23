@@ -141,21 +141,20 @@ the result block play at real speed.
 - **Warnings up front.** Before copying, everything to be wary of is listed
   in one **Warnings** section of the log header, after the run's settings,
   and repeated in the summary: the machine may sleep or hibernate, or its
-  power settings can't be read; the clock's last synchronisation is older than 7 days or
-  isn't known, or its status can't be read; the offset from UTC that Windows
-  is running with and the registry's differ, or one can't be read (both are
-  named, with the one used); the destination is FAT32/FAT; a copy pass
-  doesn't write unbuffered; a drive root holds fragments
+  power settings can't be read; the clock's last synchronisation is older
+  than 7 days or isn't known, or its status can't be read; the offset from
+  UTC that Windows is running with and the registry's differ, or one can't
+  be read (both are named, with the one used); the destination is FAT32/FAT;
+  a copy pass doesn't write unbuffered; a drive root holds fragments
   recovered by file-system repairs (`FOUND.nnn`, `LOST.DIR`; copied as
-  contents); the source has no history, so the copy isn't checked against
-  an earlier record; run records the Run records check will fail; a newer
+  contents); the source has no history, so the copy isn't checked against an
+  earlier record; run records the Run records check will fail; a newer
   script than the previous run's; the set was moved or copied by other
   means; the source set's evidence directory is a junction, a symbolic link
   or a mounted volume; whether the destination is inside raw evidence under
   another path couldn't be fully checked; the console couldn't be switched
-  to UTF-8. Links in the source
-  that weren't copied are found after the copy, so they are listed with the
-  summary's warnings.
+  to UTF-8. Links in the source that weren't copied are found after the
+  copy, so they are listed with the summary's warnings.
 - **Free space before the copy.** The files still to copy are listed
   before the copy, and their bytes, plus a margin of 1 % and 64 MiB for the
   run record and the file system, are compared with the destination
@@ -270,9 +269,9 @@ it is, and every forensic run puts a copy of it in the set it writes.
   the script runs is taken from the Windows directory by its full path,
   never from the current directory or PATH; a required one missing stops
   the run before anything is written. Tested on
-  Microsoft Windows 11 Pro 25H2. Copying directory attributes (`/dcopy:DAT`)
-  needs a recent robocopy; Windows 7's only supports `/dcopy:T`. Older
-  versions are untested.
+  Microsoft Windows 11 Enterprise Evaluation 25H2. Copying directory
+  attributes (`/dcopy:DAT`) needs a recent robocopy; Windows 7's only
+  supports `/dcopy:T`. Older versions are untested.
 - For the UTC time it uses robocopy's clock plus the offset Windows is
   running with (`w32tm /tz`), or the registry's (`ActiveTimeBias`) where that
   can't be read, falling back to `wmic` where present. A forensic run
@@ -762,8 +761,8 @@ are shown under their counts; the plain output lists them all.
   `chcp` sets it back or the window is closed.
 
 Opening the CSVs in a spreadsheet can evaluate cells that start with `=`:
-import them as UTF-8, every column as text. Seals have CRLF line endings: convert them before
-`sha256sum -c`.
+import them as UTF-8, every column as text. Seals have CRLF line endings:
+convert them before `sha256sum -c`.
 
 ## Contributing
 
