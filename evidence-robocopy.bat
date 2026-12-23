@@ -4937,14 +4937,13 @@ call :add_housekeeping_exclusions source
 call :build_exclusion_args
 "%tool_robocopy%" "!source_with_backslash! " "!temp_path_prefix!_nonexistent" *.* !LINK_LIST_FLAGS! !backup_flag! !exclusion_args! /unilog:"!temp_robocopy_unicode_output!" >nul 2>&1
 set "link_list_exit_code=!errorlevel!"
-call :save_robocopy_unicode_output temp_link_listing new
 set "link_listing_incomplete="
+call :save_robocopy_listing temp_link_listing || set "link_listing_incomplete=1"
 if !link_list_exit_code! geq 8 set "link_listing_incomplete=1"
 call :is_robocopy_exit_code_in_range link_list_exit_code || set "link_listing_incomplete=1"
-if not "!robocopy_output_lines_written!"=="!robocopy_output_lines_total!" set "link_listing_incomplete=1"
 endlocal & set "link_listing_incomplete=%link_listing_incomplete%"
 if defined link_listing_incomplete (
-    set "msg=Links in the source couldn't all be looked for: robocopy's walk of the source didn't complete, or a line of it couldn't be read. A link it holds, if any, isn't listed here."
+    set "msg=Links in the source couldn't all be looked for: robocopy's walk of the source didn't complete, or its listing couldn't be read whole. A link it holds, if any, isn't listed here."
     call :add_warning msg
 )
 call :number_listing temp_link_listing
@@ -5854,7 +5853,7 @@ if defined dashboard_active set log_option=/unilog:"!temp_robocopy_unicode_outpu
 set "pass_exit_code=!errorlevel!"
 if defined dashboard_active (> "!temp_dashboard_pass!" echo %~1 copied) 2>nul
 call :add_pass_summary_counts
-if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path append !pass_percentages! pass_exit_code
+if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path !pass_percentages! pass_exit_code
 call :report_dropped_robocopy_lines
 call :report_robocopy_exit_code pass_exit_code
 endlocal & set /a "copy_exit_codes|=%pass_exit_code%" & set "copy_log_incomplete=%copy_log_incomplete%" & set "copy_files_copied=%copy_files_copied%" & set "copy_files_skipped=%copy_files_skipped%" & set "copy_files_failed=%copy_files_failed%" & set "copy_files_mismatch=%copy_files_mismatch%" & set "copy_files_extras=%copy_files_extras%" & set "copy_files_total=%copy_files_total%" & set "copy_passes_counted=%copy_passes_counted%" & set "copy_counts_missing=%copy_counts_missing%" & exit /b 0
@@ -5907,7 +5906,7 @@ call :is_directory source_records_directory && (
     set "custody_found=1"
     "%tool_robocopy%" "!source_set_with_backslash!!RECORDS_DIR_NAME! " "!destination_set_with_backslash!!RECORDS_DIR_NAME! " *.* !COPY_FLAGS! /xf !ignored_arguments! /j /mt:1 /r:!RETRY_COUNT! /w:!RETRY_WAIT_SECONDS! !robocopy_progress_flags! !backup_flag! !log_option! %robocopy_console_redirection%
     set "pass_exit_code=!errorlevel!"
-    if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path append no pass_exit_code
+    if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path no pass_exit_code
     call :report_dropped_robocopy_lines
     call :report_robocopy_exit_code pass_exit_code custody
     set /a "custody_exit_codes|=pass_exit_code"
@@ -5916,7 +5915,7 @@ if exist "!source_set_with_backslash!!SCRIPT_FILE_PREFIX!*!SCRIPT_FILE_EXT!" (
     set "custody_found=1"
     "%tool_robocopy%" "!source_set_path! " "!destination_set_path! " "!SCRIPT_FILE_PREFIX!*!SCRIPT_FILE_EXT!" /xf "!script_file_name!" !COPY_FLAGS! /lev:1 /j /mt:1 /r:!RETRY_COUNT! /w:!RETRY_WAIT_SECONDS! !robocopy_progress_flags! !backup_flag! !log_option! %robocopy_console_redirection%
     set "pass_exit_code=!errorlevel!"
-    if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path append no pass_exit_code
+    if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path no pass_exit_code
     call :report_dropped_robocopy_lines
     call :report_robocopy_exit_code pass_exit_code custody
     set /a "custody_exit_codes|=pass_exit_code"
@@ -5924,7 +5923,7 @@ if exist "!source_set_with_backslash!!SCRIPT_FILE_PREFIX!*!SCRIPT_FILE_EXT!" (
 if "!script_copy_route!"=="source" (
     "%tool_robocopy%" "!source_set_path! " "!destination_set_path! " "!script_file_name!" !COPY_FLAGS! /is /it /lev:1 /j /mt:1 /r:!RETRY_COUNT! /w:!RETRY_WAIT_SECONDS! !robocopy_progress_flags! !backup_flag! !log_option! %robocopy_console_redirection%
     set "pass_exit_code=!errorlevel!"
-    if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path append no pass_exit_code
+    if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path no pass_exit_code
     call :report_dropped_robocopy_lines
     call :report_robocopy_exit_code pass_exit_code custody
     set /a "custody_exit_codes|=pass_exit_code"
@@ -6215,7 +6214,8 @@ call :add_housekeeping_exclusions destination
 call :build_exclusion_args
 "%tool_robocopy%" "!source_path! " "!destination_path! " *.* !METADATA_FLAGS! !fft_flag! !backup_flag! !exclusion_args! /unilog:"!temp_robocopy_unicode_output!" %robocopy_console_redirection%
 set "check_exit_code=!errorlevel!"
-call :save_robocopy_unicode_output temp_metadata_list new
+set "listing_cut_short="
+call :save_robocopy_listing temp_metadata_list || set "listing_cut_short=1"
 set "incomplete=0"
 set "listing_failed="
 if !check_exit_code! geq 8 set "listing_failed=1"
@@ -6226,8 +6226,8 @@ if defined listing_failed (
     call :remember_problem msg
     set "incomplete=1"
 )
-if not "!robocopy_output_lines_written!"=="!robocopy_output_lines_total!" (
-    set "msg=[FAIL] The metadata check could not compare every file: only !robocopy_output_lines_written! of the !robocopy_output_lines_total! lines of robocopy's listing could be read (cmd can't carry a line over 8000 characters)."
+if defined listing_cut_short (
+    set "msg=[FAIL] The metadata check could not compare every file: robocopy's listing couldn't be read whole in TEMP (TEMP is full, or a file there couldn't be read)."
     call :show_and_log msg
     call :remember_problem msg
     set "incomplete=1"
@@ -6390,7 +6390,7 @@ exit /b 1
 rem Write every file in the side's directory to the out file as a full path,
 rem one per line, using robocopy (sees Hidden/System files and long paths)
 rem and the same drive-root exclusions as the copy. Exit 1 if robocopy
-rem reports a failure.
+rem reports a failure or its listing was cut short.
 setlocal EnableDelayedExpansion
 set "excluded_dirs="
 set "excluded_files="
@@ -6398,7 +6398,8 @@ call :add_housekeeping_exclusions %~1
 call :build_exclusion_args
 "%tool_robocopy%" "!%~1_with_backslash! " "!temp_path_prefix!_nonexistent" *.* !LIST_FLAGS! !backup_flag! !exclusion_args! /unilog:"!temp_robocopy_unicode_output!" %robocopy_console_redirection%
 set "list_exit_code=!errorlevel!"
-call :save_robocopy_unicode_output %~2 new
+set "listing_cut_short="
+call :save_robocopy_listing %~2 || set "listing_cut_short=1"
 set "listing_failed="
 if !list_exit_code! geq 8 set "listing_failed=1"
 call :is_robocopy_exit_code_in_range list_exit_code || set "listing_failed=1"
@@ -6408,8 +6409,8 @@ if defined listing_failed (
     call :remember_problem msg
     endlocal & exit /b 1
 )
-if not "!robocopy_output_lines_written!"=="!robocopy_output_lines_total!" (
-    set "msg=[FAIL] Could not list every file under !%~1_with_backslash!: only !robocopy_output_lines_written! of the !robocopy_output_lines_total! lines of robocopy's listing could be read (cmd can't carry a line over 8000 characters)."
+if defined listing_cut_short (
+    set "msg=[FAIL] Could not list every file under !%~1_with_backslash!: robocopy's listing couldn't be read whole in TEMP (TEMP is full, or a file there couldn't be read)."
     call :show_and_log msg
     call :remember_problem msg
     endlocal & exit /b 1
@@ -8542,7 +8543,9 @@ if %thread_count% gtr %THREAD_MAX% set "thread_count=%THREAD_MAX%"
 endlocal & set "%~1=%thread_count%"
 exit /b 0
 
-:save_robocopy_unicode_output  outFileVar  mode  [percentages]  [exitCodeVar]
+:save_robocopy_unicode_output  outFileVar  [percentages]  [exitCodeVar]
+rem Append a copy pass's output to the log (a listing is written by
+rem :save_robocopy_listing).
 rem Robocopy writes its own console and /log output in the system's OEM code
 rem page, whatever the console's (test 18: "u-umlaut" came out as one OEM
 rem byte inside the UTF-8 log, and a listing read under code page 65001
@@ -8554,8 +8557,8 @@ rem its ERROR message lines with CR CR LF, so each line is rewritten with one
 rem trailing CR removed and the records keep CRLF line endings (test runner
 rem round 2, P1: otherwise byte-identical to TYPE's output, including empty
 rem lines, tabs, leading ";" or ":", and ! % ^ &). Delayed expansion is on
-rem per line only, so "!" in the text survives. mode: new (replace the out
-rem file) or append. percentages yes: the pass ran without /np, so each
+rem per line only, so "!" in the text survives. percentages yes: the pass
+rem ran without /np, so each
 rem of its file lines ends with robocopy's progress fragments (CR, a
 rem percentage in three columns, "%", two spaces, repeated as the copy
 rem went): every line is cut at its first CR, which no line of robocopy's
@@ -8583,15 +8586,14 @@ rem The rewrite counts the lines it writes against the lines robocopy's
 rem output holds (robocopy_output_lines_written, _total, for the caller):
 rem cmd skips a FOR /F iteration whose expanded command would pass 8,191
 rem characters without a word, so a line that long (a path over about
-rem 8,100 characters) would be missing from the log or the listing.
+rem 8,100 characters) would be missing from the log.
 setlocal DisableDelayedExpansion
 call :copy_variable %~1 robocopy_output_file
 set "lines_written=0"
 set "lines_total=0"
-if not "%~2"=="append" type nul >"%robocopy_output_file%" 2>nul
 set "robocopy_output_rewrite="
-if "%~3"=="yes" set "robocopy_output_rewrite=1"
-if not "%~4"=="" call :is_robocopy_exit_code_in_range %~4 || set "robocopy_output_rewrite=1"
+if "%~2"=="yes" set "robocopy_output_rewrite=1"
+if not "%~3"=="" call :is_robocopy_exit_code_in_range %~3 || set "robocopy_output_rewrite=1"
 set "robocopy_output_error_lines="
 "%tool_find%" /c "(0x" <"%temp_robocopy_unicode_output%" >"%temp_count%" 2>nul
 for /f "usebackq" %%N in ("%temp_count%") do set "robocopy_output_error_lines=%%N"
@@ -8609,8 +8611,8 @@ type "%temp_robocopy_unicode_output%" 2>nul | "%tool_findstr%" /n "^" >"%temp_ro
     setlocal EnableDelayedExpansion
     set "robocopy_output_line=!robocopy_output_line:*:=!"
     if defined robocopy_output_line if "!robocopy_output_line:~-1!"=="!carriage_return!" set "robocopy_output_line=!robocopy_output_line:~0,-1!"
-    if "%~3"=="yes" if defined robocopy_output_line for %%R in ("!carriage_return!") do set "robocopy_output_line=!robocopy_output_line:%%~R=|!"
-    if "%~3"=="yes" for /f "delims=|" %%A in ("#!robocopy_output_line!") do (
+    if "%~2"=="yes" if defined robocopy_output_line for %%R in ("!carriage_return!") do set "robocopy_output_line=!robocopy_output_line:%%~R=|!"
+    if "%~2"=="yes" for /f "delims=|" %%A in ("#!robocopy_output_line!") do (
         endlocal
         set "robocopy_output_line=%%A"
         setlocal EnableDelayedExpansion
@@ -8622,6 +8624,28 @@ type "%temp_robocopy_unicode_output%" 2>nul | "%tool_findstr%" /n "^" >"%temp_ro
 :save_robocopy_unicode_output_done
 del "%temp_robocopy_unicode_output%" >nul 2>&1
 endlocal & set "robocopy_output_lines_written=%lines_written%" & set "robocopy_output_lines_total=%lines_total%" & exit /b 0
+
+:save_robocopy_listing  outFileVar
+rem Write a listing robocopy made (temp_robocopy_unicode_output, UTF-16) to
+rem the out file in UTF-8, by TYPE alone: a rewrite line by line, as
+rem :save_robocopy_unicode_output's, leaves out a line cmd can't carry.
+rem Exit 1 if the listing couldn't be read, or the out file doesn't hold as
+rem many lines (TEMP full): a caller that didn't know would take a file left
+rem out for one that isn't there, or, in the metadata check, that matches.
+setlocal DisableDelayedExpansion
+call :copy_variable %~1 listing_out_file
+set "listing_cut_short="
+set "listing_lines_made=unknown"
+set "listing_lines_saved="
+type "%temp_robocopy_unicode_output%" >"%listing_out_file%" 2>nul || set "listing_cut_short=1"
+type "%temp_robocopy_unicode_output%" 2>nul | "%tool_find%" /c /v "" >"%temp_count%"
+for /f "usebackq" %%N in ("%temp_count%") do set "listing_lines_made=%%N"
+"%tool_find%" /c /v "" <"%listing_out_file%" >"%temp_count%" 2>nul
+for /f "usebackq" %%N in ("%temp_count%") do set "listing_lines_saved=%%N"
+if not "%listing_lines_made%"=="%listing_lines_saved%" set "listing_cut_short=1"
+del "%temp_robocopy_unicode_output%" >nul 2>&1
+if defined listing_cut_short (endlocal & exit /b 1)
+endlocal & exit /b 0
 
 :read_robocopy_summary  outputVar  [countFileVar]  [tailFileVar]
 rem Robocopy's job summary from its output (the /unilog file converted to
