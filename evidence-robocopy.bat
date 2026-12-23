@@ -1225,7 +1225,7 @@ echo   destination that is a junction, a symbolic link or a mounted volume.
 echo   A drive letter mapped to a share is a network share: times are
 echo   compared to 2 s, and the log header names the share.
 echo.
-echo /check: verifies a set in place, without copying: the SOURCE prompt only
+echo /check: verifies a set in place, without copying: asks for the source only
 echo   (a set directory, or its evidence directory); every file against the
 echo   reference record, the run records against their seals and the history;
 echo   a run record and a history row are written into the set (confirmed).
@@ -1249,9 +1249,9 @@ echo   warns when this script is older or newer than it, or when it can't tell;
 echo   it never updates itself.
 echo.
 echo Options, in any order with the modes above:
-echo   /source "<path>"       answers the SOURCE prompt
-echo   /destination "<path>"  answers the DESTINATION prompt (a relocation's
-echo                          new location); not with /check
+echo   /source "<path>"       answers "Source directory"
+echo   /destination "<path>"  answers "Destination directory" (a relocation:
+echo                          "New location of the set"); not with /check
 echo   /yes-to-all            answers every question below with the answer shown,
 echo                          whatever comes up; give it only when you know which
 echo                          questions this run will ask. It never moves a set.
@@ -1302,15 +1302,20 @@ echo   art. Under %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS% i
 echo   larger window. The display stands in for the console output: the
 echo   header and the summary go to the log; at the end it shows the result,
 echo   the seal's SHA-256 and the log's location until q or Ctrl+C is
-echo   pressed. The console then shows what it showed before the run. Set
-echo   EVIDENCE_ROBOCOPY_PLAIN=1 for the plain output instead (the header,
-echo   robocopy's lines, a line per hashed file, the summary), e.g. when the
-echo   output is captured. From %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% columns the display's Source and
-echo   Destination columns sit side by side.
+echo   pressed. The console then shows what it showed before the run. From
+echo   %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% columns the display's Source and Destination columns sit side by
+echo   side. The plain output (the header, robocopy's lines, a line per
+echo   hashed file, the summary) takes the display's place with
+echo   EVIDENCE_ROBOCOPY_PLAIN=1 set, and when the input or the output is
+echo   redirected.
+echo Ctrl+C, then Y at cmd's question, stops a run; what is known of it is then
+echo   shown as STOPPED (not with redirected input, or while /update works).
+echo   During a copy the display covers that question: type Y and Enter all
+echo   the same.
 echo.
 echo Exit codes:
 echo   %EXIT_CODE_PASS% PASS
-echo   %EXIT_CODE_FAIL% FAIL, or STOPPED (stopped before the copy or the check)
+echo   %EXIT_CODE_FAIL% FAIL, or STOPPED (the run ended before its work was done)
 echo   %EXIT_CODE_UNVERIFIED% UNVERIFIED (copied, not verified)
 exit /b 0
 
@@ -9267,8 +9272,10 @@ rem last quote, are read, never the words around them, which may be
 rem translated (only English was run). A name may hold any text, so the
 rem lines are read with delayed expansion off and taken apart with it on.
 rem Exit 1 for anything else: another exit code or ID, a missing number, or
-rem a sum no zone has (outside -840 to 720).
+rem a sum no zone has (outside -840 to 720); and in a run stopped before its
+rem working files have names (:init_listing_file), e.g. at a refused option.
 setlocal DisableDelayedExpansion
+if not defined temp_directory_probe (endlocal & exit /b 1)
 "%tool_w32tm%" /tz >"%temp_directory_probe%" 2>nul <nul
 if not "%errorlevel%"=="0" (endlocal & exit /b 1)
 for %%N in (1 2 3) do set "zone_line_%%N="

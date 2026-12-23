@@ -18,6 +18,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evidence directory still isn't recognised (README, "What it does not do").
 
 ### Changed
+- The live display holds the whole run, on the console's second screen: the
+  questions, each under the answers so far; the checks before the copy; the
+  progress; and the result, in place of the progress. The last frame stays
+  until `q` or Ctrl+C is pressed (before, any key), and the console then
+  shows what it showed before the run: the result block, and the summary of
+  a `/nonforensic` run, are no longer printed after it. A `/nonforensic`
+  run's failures and warnings are therefore only on its last frame, or in
+  the plain output. With `/nopause` the display closes by itself and the
+  result is printed.
+- A run whose input or output is redirected has the plain output (before,
+  the display's frames went into the file).
+- A run stopped with Ctrl+C and Y removes its working files from TEMP, puts
+  the code page back and ends in a STOPPED block saying how far it had got,
+  with the path of a log left in TEMP, and exit code 1; the plain output at
+  a console too, which left the files and UTF-8 behind. Not while `/update`
+  is still checking or downloading (README, "What it does not do").
+- At a console the exit code is the one the run writes as its last step. A
+  run that ends in any other way gives 1. Not so while `/update` is still
+  checking or downloading, without a usable TEMP, or with a script path and
+  options of over 3,000 characters (such a run has the plain output): these
+  end as before.
 - A copy of raw evidence refuses a destination reached through a junction or
   a symbolic link, and a junction or a symbolic link given as the source: a
   destination inside the source can't be told through one, and a copy ran
@@ -36,10 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A run stopped before the copy or the check reads `RESULT: STOPPED`, with
   the reason and each check as NOT RUN (before, `RESULT: FAIL` with a "Run
   aborted" row). The exit code is still 1.
-- With the plain output, and after a stopped run, the window stays open
-  until it is closed or Ctrl+C is pressed (before, any key closed it). There
-  is no wait with redirected input, or from an open Command Prompt. The live
-  display still ends at its own pause.
+- With the plain output the window stays open until it is closed or Ctrl+C
+  is pressed (before, any key closed it). There is no wait with redirected
+  input, or from an open Command Prompt.
 - The log's header has a new order: a title line
   (`evidence-robocopy <version>: <what the run does>`), then start, host, OS,
   account, mode, script, SHA-256 and log, the other settings, the warnings
@@ -54,15 +74,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (before, yellow).
 - `/nonforensic` with both `/source` and `/destination`, one inside the
   other, stops at once (before, after ten refusals).
-- `timeout.exe` joins the Windows programs used, to tell a console from
-  redirected input. Without it, the run ends at `pause`.
+- `timeout.exe` and `choice.exe` join the Windows programs used, to tell a
+  console from redirected input and output, and to read the `q`. Without
+  either, the run has the plain output.
 - README: the advice on opening the CSVs is for any spreadsheet (before, for
   Excel alone): import them as UTF-8, every column as text.
 
 ### Fixed
 - With the Windows Time service stopped, a run ended in a syntax error
-  before the copy. It goes on, with the warning that the clock's status
-  couldn't be read.
+  before the copy, with nothing copied and exit code 255, or 0 when the
+  script was typed at an open Command Prompt. It goes on, with the warning
+  that the clock's status couldn't be read.
 - UTC times were worked out with the registry's offset (`ActiveTimeBias`)
   alone, and were wrong, with no warning, where Windows was running with
   another. A run now uses the offset Windows is running with (`w32tm /tz`),
@@ -86,6 +108,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one out.
 - The live display's copy bar no longer overflows within a single file of
   over 21 TB.
+- After Ctrl+C with the live display on, a classic console was left on the
+  display's screen; on a slow machine the stop could also go unreported, with
+  the working files left in TEMP and the console at UTF-8.
+- `/update` left two variables of its own in an open Command Prompt.
 
 ## 2.9.4 - 2026-11-15
 
@@ -93,6 +119,21 @@ The project is now called menard. The script keeps its name,
 `evidence-robocopy.bat`, and the repository its own; records, file names,
 the update check and `/update` are unchanged, and the history's Script cell
 and the log's Script field still read `evidence-robocopy <version>`.
+
+### Known issues (found 2026-12-22; fixed in 2.10.0)
+- With the Windows Time service stopped, a forensic run, `/check` and
+  `/relocate` end in a syntax error, with no result block. Nothing is copied
+  or recorded, but typed at an open Command Prompt the script returns exit
+  code 0 (from a batch file, `cmd /c` or PowerShell, 255).
+- A destination inside raw evidence, reached by a `subst` letter, a second
+  share or a junction, isn't refused, and the source is copied into itself.
+- A junction, a symbolic link or a mounted volume in place of a set's
+  evidence directory is followed: a copy writes and verifies the evidence at
+  its target, outside the set, and `/check` and `/relocate` verify that
+  target. The run can pass.
+- UTC times are wrong, with no warning, where Windows runs with another
+  offset than the registry's (`ActiveTimeBias`): seen where
+  `RealTimeIsUniversal` is 1 and the time zone was changed.
 
 ### Added
 - The banner at the start opens with the menard art and the version;
