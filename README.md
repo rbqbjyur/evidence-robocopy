@@ -117,7 +117,7 @@ the result block play at real speed.
   |------------|-----------|---------|
   | PASS       | 0         | The copy completed, every file in the reference record is in the destination with the same SHA-256, sizes and last-modified times match the source, and every earlier run record matches its seal and the history. |
   | FAIL       | 1         | The copy failed, a file in the reference record differs, is missing or unreadable, a file in the evidence directory isn't in the reference record, a file's size or last-modified time differs, a run record or the history doesn't check out, the script check failed, or the run record couldn't be sealed or written back. |
-  | STOPPED    | 1         | The run ended before the copy or the check (a refused path, a question answered with stop, a missing program): the reason, each check as NOT RUN, no run record. |
+  | STOPPED    | 1         | The run ended before its work was done (a refused path, a question answered with stop, a missing program, Ctrl+C): the reason, and what is known of the copy, each check and the run record. |
   | UNVERIFIED | 2         | `/nonforensic` only: copied without failures, verification declined. |
 
   The output is in sections named after the checks. The summary lists every
@@ -164,37 +164,45 @@ the result block play at real speed.
   file of 4 GiB (2 GiB) or more stops it too, naming the file. Free space
   that can't be read is a warning, and the copy goes on.
 - **Live display.** Where the console takes it (Windows 10 or later, not
-  the legacy console), the display stands in for the console output: once
-  the prompts are answered it takes a second screen, laid out for the
-  window at each redraw (make the window larger at any time, maximise it,
-  or make it smaller again), and the header and the summary go to the log.
-  The progress block is always there, under a title naming menard and
-  the version: the RESULT (pending until the
-  verdict), each check of the result block with its status or a progress
-  bar with an estimate of the time left (from the average rate since that
-  stage began; the hashing bars count bytes, with a fixed share per file),
-  the file being copied (with robocopy's percentage within each large
-  file) or hashed, and the last failures and warnings (side by side from
-  160 columns; the headings say how many more are in the log). With rows
-  to spare, the Source and Destination sections come above it with the
+  the legacy console), a run takes place on the console's second screen,
+  from the first question to the result, laid out for the window at each
+  redraw (make the window larger at any time, maximise it, or make it
+  smaller again). The header and the summary go to the log. Each question
+  stands under the answers given so far; after the last one, a line names
+  the check in hand. While the run works, the progress block is always
+  there, under a title naming menard and the version: the RESULT (pending
+  until the verdict), each check of the result block with its status or a
+  progress bar with an estimate of the time left (from the average rate
+  since that stage began; the hashing bars count bytes, with a fixed share
+  per file), the file being copied (with robocopy's percentage within each
+  large file) or hashed, and the last failures and warnings (side by side
+  from 160 columns; the headings say how many more are in the log). With
+  rows to spare, the Source and Destination sections come above it with the
   History row (the set's earlier runs, oldest first, then `current`; a run
   that didn't pass in red), and then the environment in cells across the
   screen, and at the top the banner's art, in rows the lists aren't
   filling (they keep the rows their lines need, at least 3, and the art
-  makes way once they need more); a value a warning is about is coloured as its tag there (the
-  destination's FAT32 file system, a clock not synchronised, an older
-  script: yellow; the elevation notice: cyan). At the end the display
-  shows the final result, the seal's SHA-256 and the log's location and
-  waits there at the pause; the console then goes back to the normal
-  screen, where the result block and those lines are printed, so they are
-  in the scrollback. A window under 80 x 24 shows one line asking for a
-  larger one, and the display returns once it has it. Redrawn every 5 s
-  (`/redraw <seconds>` sets 1 to 60). The log and the records are written
-  as before, and a `/nonforensic` run gets the same display with its rows
-  that have nothing to show reading NONE, its summary printed after.
-  `EVIDENCE_ROBOCOPY_PLAIN=1` gives the plain output instead (the header,
-  robocopy's per-file lines, a line per hashed file, the summary), e.g.
-  when the output is captured.
+  makes way once they need more); a value a warning is about is coloured as
+  its tag there (the destination's FAT32 file system, a clock not
+  synchronised, an older script: yellow; the elevation notice: cyan). A
+  window under 80 x 24 shows one line asking for a larger one, and the
+  progress returns once it has it. Redrawn every 5 s (`/redraw <seconds>`
+  sets 1 to 60).
+
+  At the end the result block takes the progress block's place, with the
+  seal's SHA-256, the log's location and, in the rows left, the failures
+  and warnings. It stays until `q` or Ctrl+C is pressed; the console then
+  shows what it showed before the run, and nothing is printed after it (with
+  `/nopause` the display closes by itself and the result is printed). The
+  run record has the same files as with the plain output; its log differs only
+  in how the progress was shown (the Progress field, and robocopy's `/NP` for
+  the large files). A `/nonforensic` run gets the same display, its rows that
+  have nothing to show reading NONE.
+
+  The plain output (the header, robocopy's per-file lines, a line per
+  hashed file, the summary) takes the display's place with
+  `EVIDENCE_ROBOCOPY_PLAIN=1` set, and when the input or the output is
+  redirected.
 
   <img src="docs/images/live-display.webp" alt="Windows Terminal, maximised: the live display after the copy: the menard art at the top, the environment cells, the Source and Destination columns with the destination's FAT32 volume in yellow, the run history, the RESULT row pending, the Script, Copy, Metadata and Run records checks each PASS, the Hash (SHA-256) bar at 68 % on the destination's last segment, Record written waiting, no failures and the FAT32 warning">
 
@@ -273,8 +281,9 @@ it is, and every forensic run puts a copy of it in the set it writes.
   systems, reading the file system of system volumes and the time-service
   status.
 - The live display and the console colours need a console that takes VT
-  sequences: Windows 10 or later, not the legacy console. Elsewhere the
-  output is plain.
+  sequences: Windows 10 or later, not the legacy console. The display also
+  uses `timeout.exe` and `choice.exe` (both built in). Without any of these
+  the output is plain.
 - The update check and `/update` use `curl.exe` (built into Windows since
   10 1803). Without it, or offline, the check reports "not checked" and
   the run goes on.
@@ -294,14 +303,15 @@ evidence-robocopy.bat /nonforensic    plain copy utility, no log or records
 evidence-robocopy.bat /?              help
 
 Options, in any order with the modes:
-  /source "<path>"        answers the SOURCE prompt
-  /destination "<path>"   answers the DESTINATION prompt (a relocation's new
-                          location); not with /check
+  /source "<path>"        answers "Source directory"
+  /destination "<path>"   answers "Destination directory" (a relocation:
+                          "New location of the set"); not with /check
   /yes-to-all             answers every question with its first choice (a
                           destination that holds the set: continue; /check
                           and /relocate: go ahead; copy or relocate: copy;
                           the /nonforensic questions: continue, compare)
-  /nopause                no wait at the end, no art at the start
+  /nopause                no wait at the end, no art at the start; the
+                          result is printed after the display has closed
   /redraw <seconds>       the live display's redraw interval, 1 to 60
                           (default 5); no effect with the plain output
   /no-update-check        no request to github.com for the latest release
@@ -324,7 +334,23 @@ against 9 % at 5 s, on 10,000 files); a longer one costs nothing more;
 the log's header records the interval used.
 `EVIDENCE_ROBOCOPY_PLAIN=1` in the environment gives the plain console output
 instead of the live display; `NO_COLOR=1` turns colour off. Neither changes
-the log or the records.
+what is recorded, except how the progress was shown (in the log).
+
+At its end a run waits: the display for `q` or Ctrl+C, the plain output for
+Ctrl+C or the window to be closed (not when it was started from an open
+Command Prompt, or with redirected input). Give `/nopause` when another
+program starts the script or captures its output: PowerShell can't be told
+from a double-click, so the run would wait there unseen.
+
+Ctrl+C, then Y at cmd's question ("Terminate batch job (Y/N)?"), stops a run.
+The console is given back as it was, the run's working files are removed from
+TEMP, and a STOPPED block says how far the run had got; the exit code is 1 (the
+exceptions: "What it does not do"). A log still in TEMP then stays there, its
+path under the block. A window opened by a double-click can close before it is
+read. What a run stopped during the copy had copied stays in the destination,
+unverified. One stopped while its record was being written had finished its
+checks: the record may be in the destination, unfinished (`<UTC>.partial`) or
+finished, and then holds the log.
 
 <img src="docs/images/destination-prompt.webp" alt="Console: the menard banner (its art, the Script line naming menard and evidence-robocopy), the source directory G:\Export\EV03 and the destination directory H:\Review\EV03 typed at the prompts">
 
@@ -531,8 +557,10 @@ the destination's history and the copy fails for the source's problem. The
 history follows this copy's line of descent: copies branched off earlier
 don't see each other.
 
-An interrupted run leaves a partial copy and no run record in the
-destination; its log stays in `%TEMP%` (header "Log during run"). A
+An interrupted run leaves a partial copy and, unless it was stopped while
+the record was being written (Usage), no run record in the destination; its
+log stays in `%TEMP%` (header "Log during run") unless that record was
+finished and holds it. A
 destination holding a partial copy without custody files is refused: delete
 the partial copy and run again. If the
 run record can't be sealed completely or written at the end, the
@@ -561,7 +589,7 @@ failed write; later copies warn about the `.partial`.
 
 ## Verifying a set in place, and moving one
 
-`/check` is a forensic run without a copy: the SOURCE prompt only (a set
+`/check` is a forensic run without a copy: it asks for the source only (a set
 directory or its evidence directory; raw evidence is refused, since there
 is nothing to verify it against), then, confirmed, every file in the
 evidence directory is hashed and compared with the set's reference record,
@@ -574,8 +602,8 @@ refused, and so is one whose evidence directory is a junction, a symbolic
 link or a mounted volume (by `/relocate` too): its target would be verified,
 not the set. A copy from such a set goes on, with a warning.
 
-`/relocate` moves a set to a new location on the same volume: the SOURCE
-prompt (a set), then the new location (a full path that doesn't exist yet,
+`/relocate` moves a set to a new location on the same volume: it asks for the
+source (a set), then the new location (a full path that doesn't exist yet,
 in a directory that does), confirmed. The checks that read the set run
 first, where it is; then the set is moved (one rename within the volume:
 instant, and done or not), verified at its new location as `/check` does,
@@ -609,7 +637,9 @@ screen only. A later forensic run on its output treats it like any other
 copy made without the script. Its progress is the live display (the rows
 a non-forensic run has nothing for read NONE; the copy's progress is read
 from a temporary robocopy output file in TEMP, deleted at the end), or
-robocopy's own ETA lines with the plain output.
+robocopy's own ETA lines with the plain output. With the display, its
+failures and warnings are only on the last frame, where the newest that fit
+are shown under their counts; the plain output lists them all.
 
 ## What the records prove
 
@@ -710,29 +740,22 @@ robocopy's own ETA lines with the plain output.
   update check as "not checked" (a warning), and `/update` can't download.
 - Move a set to another volume or to or from a network path (`/relocate`
   is a rename within one volume; for another volume, copy the set there).
-- Restore the console in every case when the run is stopped while the
-  live display is on. After Ctrl+C (answered with Y) a watchdog says what
-  the stop left and where the log is (a `/nonforensic` run: that nothing
-  is kept), and restores the code page; robocopy first finishes the files
-  in flight. A Ctrl+C at the closing pause, after the run has finished,
-  prints what the display showed last (the result block, the seal and the
-  log) instead, and removes the run's working files from TEMP. In a
-  Windows Terminal tab (`WT_SESSION` set) it switches the console back to
-  the normal screen, where the output before the display is. Otherwise
-  (the classic console, and a script Windows opens in Windows Terminal as
-  the default terminal, which has no `WT_SESSION`) it leaves the display's
-  last screen, with the warning and the prompt under it, because leaving
-  that screen closes a classic console window at the next key: the normal
-  screen comes back when a run with the live display next ends in that
-  window. A process tree killed by another tool takes the watchdog with
-  it, and the console stays on the display's screen until the window is
-  closed or the script is run again. Nothing of the display is in the log
-  either way.
+- Show cmd's question after a Ctrl+C during a copy with the live display:
+  the display is drawn over it. Y and Enter, typed all the same, stop the
+  run. Robocopy may first finish the files in flight.
+- Stop at every Ctrl+C: once in testing, one pressed between two of the
+  checks before the copy left the run going. A run that has stopped says
+  STOPPED.
+- Clean up when its window is closed, or its processes are ended by another
+  program: the working files stay in TEMP
+  (`evidence-robocopy_<run UTC>_*` and `evidence-robocopy_display_<number>`),
+  with the log as far as it got.
 - Copy from a source directory whose name ends in a space: it is refused
   as not found (robocopy can't open it by its path either); give the
   directory above it, or a copy under another name.
-- Restore the code page when the run is stopped with Ctrl+C (answered with
-  Y) without the live display: the console stays at UTF-8 (65001) until
+- Clean up after a Ctrl+C with redirected input, or while `/update` is still
+  checking or downloading: no STOPPED block, the exit code is cmd's own, the
+  working files stay in TEMP, and the console stays at UTF-8 (65001) until
   `chcp` sets it back or the window is closed.
 
 Opening the CSVs in a spreadsheet can evaluate cells that start with `=`:
