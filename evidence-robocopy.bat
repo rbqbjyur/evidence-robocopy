@@ -1310,8 +1310,8 @@ echo   EVIDENCE_ROBOCOPY_PLAIN=1 set, and when the input or the output is
 echo   redirected.
 echo Ctrl+C, then Y at cmd's question, stops a run; what is known of it is then
 echo   shown as STOPPED (not with redirected input, or while /update works).
-echo   During a copy the display covers that question: type Y and Enter all
-echo   the same.
+echo   During a copy cmd asks only once robocopy has ended, which can take
+echo   some seconds: wait for the question, then answer it.
 echo.
 echo Exit codes:
 echo   %EXIT_CODE_PASS% PASS
@@ -3773,6 +3773,7 @@ set "temp_dashboard_lock=%display_file_prefix%dashboard.lock"
 set "temp_dashboard_helper_done=%display_file_prefix%dashboard_helper_done.tmp"
 set "temp_dashboard_lists=%display_file_prefix%dashboard_lists.tmp"
 set "temp_dashboard_count=%display_file_prefix%dashboard_count.tmp"
+set "temp_dashboard_copy_frame=%display_file_prefix%dashboard_copy_frame.tmp"
 set "temp_dashboard_list_tail=%display_file_prefix%dashboard_list_tail.tmp"
 set "temp_dashboard_copy_tail=%display_file_prefix%dashboard_copy_tail.tmp"
 set "temp_dashboard_started_lines=%display_file_prefix%dashboard_started_lines.tmp"
@@ -5840,6 +5841,9 @@ rem The pass's state for the display helper. The block form puts cmd's own
 rem message for a failed redirection (the helper reading the file at that
 rem moment) under the 2>nul too: a message would move the block down.
 if defined dashboard_active call :dashboard_read_clock pass_started_clock
+rem An older log goes first: the helper takes one as this pass's robocopy's
+rem (:dashboard_show_copy_frame), and /nonforensic keeps the last pass's.
+if defined dashboard_active del "!temp_robocopy_unicode_output!" >nul 2>&1
 if defined dashboard_active (> "!temp_dashboard_pass!" echo %~1 running !pass_started_clock!) 2>nul
 set "log_option="
 if "!log_enabled!"=="1" set log_option=/unilog:"!temp_robocopy_unicode_output!"
@@ -9272,18 +9276,20 @@ rem last quote, are read, never the words around them, which may be
 rem translated (only English was run). A name may hold any text, so the
 rem lines are read with delayed expansion off and taken apart with it on.
 rem Exit 1 for anything else: another exit code or ID, a missing number, or
-rem a sum no zone has (outside -840 to 720); and in a run stopped before its
-rem working files have names (:init_listing_file), e.g. at a refused option.
+rem a sum no zone has (outside -840 to 720). No working file: a run refused
+rem at an option has none yet, and its Finished time is worked out here too
+rem (round 15.19: the registry's offset was used, 3 h off). The last line
+rem read, "exit 0", is the child cmd's, written only after an exit code 0.
 setlocal DisableDelayedExpansion
-if not defined temp_directory_probe (endlocal & exit /b 1)
-"%tool_w32tm%" /tz >"%temp_directory_probe%" 2>nul <nul
-if not "%errorlevel%"=="0" (endlocal & exit /b 1)
 for %%N in (1 2 3) do set "zone_line_%%N="
-for /f "usebackq delims=" %%L in ("%temp_directory_probe%") do if not defined zone_line_3 (
-    if defined zone_line_2 set "zone_line_3=%%L"
+set "zone_lines_complete="
+for /f "delims=" %%L in ('2^>nul "%tool_w32tm%" /tz ^<nul ^&^& echo exit 0') do (
+    if "%%L"=="exit 0" set "zone_lines_complete=1"
+    if defined zone_line_2 if not defined zone_line_3 set "zone_line_3=%%L"
     if defined zone_line_1 if not defined zone_line_2 set "zone_line_2=%%L"
     if not defined zone_line_1 set "zone_line_1=%%L"
 )
+if not defined zone_lines_complete (endlocal & exit /b 1)
 if not defined zone_line_3 (endlocal & exit /b 1)
 setlocal EnableDelayedExpansion
 set "zone_text=!zone_line_1:*TIME_ZONE_ID_=!"
@@ -10120,7 +10126,7 @@ setlocal EnableDelayedExpansion
 for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_listing_numbered temp_listing_line temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
-if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
+if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 rem The staging directories go only if empty: if they still hold records,
@@ -11941,7 +11947,8 @@ rem first instance holds open around the copy passes: once that can be
 rem opened for writing, the passes are over (or the run died) and the
 rem helper ends, leaving its done marker. Every copy_progress_poll_seconds
 rem (CONFIG's DASHBOARD_POLL_SECONDS, or /redraw's) it reads the pass's
-rem progress from robocopy's log and redraws the block. It
+rem progress from robocopy's log and redraws the block, unless robocopy has
+rem ended (:dashboard_show_copy_frame). It
 rem writes nothing else: no log, no record, no console line of its own; it
 rem never reads input, changes the code page or pauses.
 set "dashboard_helper_waits=0"
@@ -11962,10 +11969,26 @@ rem (round 12.2: once a second on the console, moving the block down).
 set /a "dashboard_helper_poll=dashboard_helper_waits %% copy_progress_poll_seconds"
 if %dashboard_helper_poll% neq 0 goto dashboard_helper_loop
 call :dashboard_read_copy_progress
-call :dashboard_redraw
+call :dashboard_show_copy_frame
 goto dashboard_helper_loop
 :dashboard_helper_end
 > "%temp_dashboard_helper_done%" echo done
+exit /b 0
+
+:dashboard_show_copy_frame
+rem The display helper's frame, shown only while robocopy runs (2.10.0).
+rem After Ctrl+C cmd asks "Terminate batch job (Y/N)?" once robocopy has
+rem ended, below the frame; a frame drawn then would erase the question,
+rem which goes on waiting unseen (round 15.19: three of four copies went on).
+rem The frame is written to a file first, which takes the time, and typed
+rem only if robocopy still holds its log open: opening the log for writing
+rem then fails, as with the lock file (:dashboard_helper_loop). There is no
+rem log before robocopy has made it (:run_copy_pass deletes an older one),
+rem so the test never holds a file that robocopy is about to open.
+call :dashboard_redraw >"%temp_dashboard_copy_frame%"
+if not exist "%temp_robocopy_unicode_output%" exit /b 0
+((call ) 9>>"%temp_robocopy_unicode_output%") 2>nul && exit /b 0
+type "%temp_dashboard_copy_frame%"
 exit /b 0
 
 :dashboard_read_copy_progress

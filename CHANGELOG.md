@@ -74,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (before, yellow).
 - `/nonforensic` with both `/source` and `/destination`, one inside the
   other, stops at once (before, after ten refusals).
+- A run takes longer to start. On the test machine a copy of 6 files took
+  64 s (2.9.4: 52 s) and one of 200 files 140 s (134 s), one run each: the
+  difference doesn't grow with the number of files.
 - `timeout.exe` and `choice.exe` join the Windows programs used, to tell a
   console from redirected input and output, and to read the `q`. Without
   either, the run has the plain output.
@@ -103,6 +106,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ctrl+C at a question could be taken as Enter: the default source, or the
   copy where a copy or a move was offered. At a console only Enter counts as
   Enter; after Ctrl+C and N the question is asked again.
+- During a copy the live display was drawn over cmd's question after a
+  Ctrl+C ("Terminate batch job (Y/N)?"), which then waited unseen. Nothing is
+  drawn once robocopy has ended, so the question stays until it is answered.
 - The start was slowed by each file beside the script (0.2 to 0.4 s each)
   when looking for a default source. It stops at the first file that rules
   one out.
