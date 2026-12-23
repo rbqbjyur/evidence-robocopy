@@ -466,7 +466,7 @@ rem                                stops before anything is written when it
 rem                                is missing; 0: the check that uses it
 rem                                reports it absent or falls back, as it
 rem                                did when the program failed
-set "SYSTEM_TOOLS=robocopy certutil findstr find sort fc more mode attrib chcp ping reg tasklist whoami hostname sc fsutil chkntfs w32tm powercfg curl wmic net timeout"
+set "SYSTEM_TOOLS=robocopy certutil findstr find sort fc more mode attrib chcp ping reg tasklist whoami hostname sc fsutil chkntfs w32tm powercfg curl wmic net timeout choice"
 set "SYSTEM_TOOL_robocopy_FILE=System32\robocopy.exe"
 set "SYSTEM_TOOL_robocopy_REQUIRED=1"
 set "SYSTEM_TOOL_certutil_FILE=System32\certutil.exe"
@@ -515,6 +515,8 @@ set "SYSTEM_TOOL_net_FILE=System32\net.exe"
 set "SYSTEM_TOOL_net_REQUIRED=0"
 set "SYSTEM_TOOL_timeout_FILE=System32\timeout.exe"
 set "SYSTEM_TOOL_timeout_REQUIRED=0"
+set "SYSTEM_TOOL_choice_FILE=System32\choice.exe"
+set "SYSTEM_TOOL_choice_REQUIRED=0"
 
 rem Ordered fallbacks: each name is a helper (:utc_from_<name> or
 rem :elevation_check_<name>), tried in turn until one succeeds. Pure batch and
@@ -796,6 +798,23 @@ rem                                  go when the stage has its result
 set "DASHBOARD_STAGE_copy_DETAILS=dashboard_copy_detail dashboard_copy_error_text"
 set "DASHBOARD_STAGE_hash_DETAILS=dashboard_hash_detail"
 
+rem The display's frames outside the progress (2.10.0; :draw_display_frame):
+rem   DISPLAY_ROWS_BELOW_QUESTION  rows kept under a question's lines: the
+rem                                "> " (a long path runs on over the next
+rem                                rows), an empty one, the tip
+set "DISPLAY_ROWS_BELOW_QUESTION=5"
+rem   DISPLAY_ONE_LINE_WIDTH       wider than any text: the last frame's
+rem                                lines, each kept on one row and cut
+set "DISPLAY_ONE_LINE_WIDTH=8000"
+rem   DISPLAY_SAVED_PREFIXES       the variables :save_last_frame keeps for
+rem                                a redraw of the last frame, by the start
+rem                                of their names: what the frames show, and
+rem                                no program's path (tool_)
+set "DISPLAY_SAVED_PREFIXES=abort_ banner_ colour_ coloured_ console_ dashboard_ destination_ display_ end_ escape_ header_ log_ pair_ question_ result_ run_ source_ start_ stopped_ temp_dashboard_ temp_summary_"
+rem   DISPLAY_RESIZE_POLL_SECONDS  how often the last frame looks at the
+rem                                window's size
+set "DISPLAY_RESIZE_POLL_SECONDS=5"
+
 rem =============================== MAIN ======================================
 
 if "%~1"=="/?" goto :show_help
@@ -809,19 +828,42 @@ rem display while robocopy copies (:dashboard_helper_main). It is told apart
 rem by a variable set for the moment it starts, holding this run's own
 rem temporary path, which nothing else can hold.
 if defined evidence_robocopy_display_helper if "%evidence_robocopy_display_helper%"=="%temp_path_prefix%" goto :dashboard_helper_main
-rem The display watchdog (2.6.0): this script started again by
-rem :dashboard_start, told apart the same way, to switch the console back
-rem from its alternate screen if the run dies there (:dashboard_watchdog_main).
-if defined evidence_robocopy_display_watchdog if "%evidence_robocopy_display_watchdog%"=="%temp_path_prefix%" goto :dashboard_watchdog_main
 rem The update check (2.8.0): this script started again by
 rem :start_latest_release_check, told apart the same way (by this run's
 rem answer file), to ask github.com while the prompts are answered
 rem (:update_check_main).
 if defined evidence_robocopy_update_check if "%evidence_robocopy_update_check%"=="%temp_update_check%" goto :update_check_main
+rem The display's instances (2.10.0): this script started again by the line
+rem at :hand_over_to_display. display_role: work (the run itself, inside the
+rem display), plain (the run itself, in the plain output), redraw (the
+rem display's last frame again, for a window whose size
+rem changed) or finish (after it), undefined for the instance the user
+rem started. The variable holds the role and this run's own number, and
+rem counts only while the run's directory in TEMP is there. That is made for
+rem one run and removed at its end, so a value left in the environment
+rem starts a run as usual. Cleared here, so no program this one starts
+rem inherits it.
+set "display_role="
+set "display_directory="
+set "display_run="
+for %%R in (work plain redraw finish) do if "%evidence_robocopy_display_role%"=="%%R %evidence_robocopy_display_run%" if exist "%evidence_robocopy_display_directory%\run.tmp" set "display_role=%%R"
+if defined display_role set "display_directory=%evidence_robocopy_display_directory%"
+if defined display_role set "display_run=%evidence_robocopy_display_run%"
+rem display_open: this instance runs inside the display, whose frames are all
+rem the console shows: its lines go to the log alone (:emit_line).
+set "display_open="
+if "%display_role%"=="work" set "display_open=1"
+set "evidence_robocopy_display_role="
+rem Before the set-up: most runs leave finish nothing to do, and the prompt
+rem is back that much sooner.
+if "%display_role%"=="finish" call :display_run_is_complete early && exit /b 0
 
 call :init_state
 call :resolve_system_tools || goto :abort
-call :read_input_state
+if "%display_role%"=="redraw" goto :redraw_last_frame
+rem Not for the instance that asks nothing: TIMEOUT empties the keyboard's
+rem buffer.
+if not "%display_role%"=="finish" call :read_input_state
 call :init_console_vt
 call :init_console_colour
 rem The arguments are parsed without CALL (2.6.0): CALL expands a "%" in
@@ -831,10 +873,15 @@ rem goto and comes back to :main_after_parse_args, or goes to :abort.
 goto parse_args
 :main_after_parse_args
 call :init_dashboard
+if "%display_role%"=="finish" goto :finish_display_run
+rem At a console this instance ends here and the run goes on in another
+rem (:hand_over_to_display), in the display or in the plain output. Not yet
+rem with /update, which says what it does in the plain output first.
+if not defined display_role if not defined update_requested call :prepare_display && goto :hand_over_to_display
 call :switch_console_to_utf8
 call :init_listing_file || goto :abort
 call :read_carriage_return
-call :show_banner
+if not defined display_open call :show_banner
 call :detect_elevation
 rem The update check (2.8.0): in line for /update, which needs the answer
 rem before the prompts; skipped with /no-update-check; otherwise in the
@@ -842,6 +889,11 @@ rem background, its answer read before the header (:check_environment).
 if defined argument_no_update_check (call :skip_latest_release_check) else if defined update_requested (call :check_latest_release) else call :start_latest_release_check
 if defined update_requested call :prepare_update
 if defined update_ready call :compose_update_arguments
+rem The updated script is started with /c on its cmd's command line, as a
+rem double-click is, so it can't see that it runs in an open Command Prompt
+rem and needs no wait at its end: it is told (:is_open_command_prompt).
+set "started_at_prompt="
+if defined update_ready call :is_open_command_prompt && set "started_at_prompt=1"
 rem /update, once :prepare_update has checked the download (update_ready): the
 rem replacement and the start of the new file, here in MAIN and inside one
 rem parenthesised block, which cmd parses whole before the copy runs. After
@@ -852,7 +904,8 @@ rem "exit /b" ends this script. Nothing in the block calls a label (it would
 rem be looked for in the new file): the code page goes back inline, the scope
 rem is closed (the new run starts in the environment this one started in,
 rem plus update_script_path, the path carried across the endlocal with
-rem delayed expansion off, so a "!" in it survives), a scope with delayed
+rem delayed expansion off, so a "!" in it survives; in a scope of its own,
+rem so nothing of it stays in an open Command Prompt), a scope with delayed
 rem expansion is opened for the exit code (setlocal resets ERRORLEVEL, so
 rem it comes before the child), and this script ends with the new run's
 rem exit code. The child cmd is given the variable's name, not the path
@@ -881,7 +934,8 @@ if defined update_ready (
     del /q "%update_dir%\*" >nul 2>&1
     rd "%update_dir%" >nul 2>&1
     if not "%original_code_page%"=="unknown" "%tool_chcp%" %original_code_page% >nul 2>&1 <nul
-    endlocal & set "update_script_path=%script_path%" & set update_arguments=%update_arguments%
+    endlocal & setlocal DisableDelayedExpansion & set "update_script_path=%script_path%" & set update_arguments=%update_arguments%
+    set "evidence_robocopy_started_at_prompt=%started_at_prompt%"
     setlocal EnableDelayedExpansion
     if defined update_arguments (
         "%ComSpec%" /d /v:off /c ""%%update_script_path%%" %%update_arguments%%"
@@ -890,8 +944,11 @@ if defined update_ready (
     )
     exit /b !errorlevel!
 )
+:main_update_settled
+rem /update left this script as it is (nothing newer, or it couldn't be
+rem replaced): it said so in the plain output, and the display opens now.
+if "%dashboard_mode%"=="live" if defined update_requested call :prepare_display_after_update && goto :hand_over_to_display
 if "%run_mode%"=="nonforensic" goto :main_nonforensic
-:main_after_update
 
 rem --- Forensic run (the default): log, verification and run records -------
 rem A copy run; or, by run_kind (2.5.0), a check (/check: the set given is
@@ -905,17 +962,22 @@ call :ask_source_set || goto :abort
 if "%run_kind%"=="copy" call :ask_destination_set || goto :abort
 if "%run_kind%"=="check" call :confirm_check_in_place || goto :abort
 if "%run_kind%"=="relocate" if not defined relocation_chosen_at_destination call :ask_relocation_target || goto :abort
+call :show_check "Reading the set's history ..."
 call :init_run || goto :abort
 call :hash_this_script
 call :read_history || goto :abort
 if not "%run_kind%"=="copy" call :require_reference_record || goto :abort
+call :show_check "Checking the clock, the volumes and this computer ..."
 call :check_environment
+call :show_check "Checking the script and the earlier run records ..."
 call :check_script_against_previous_run
 set "script_check_ran=1"
 call :check_location_against_previous_run
 call :choose_script_copy
 call :precheck_run_records
+if "%run_kind%"=="relocate" call :show_check "Moving the set ..."
 if "%run_kind%"=="relocate" call :relocate_set || goto :abort
+if "%run_kind%"=="copy" call :show_check "Checking the source's sizes and the free space ..."
 if "%run_kind%"=="copy" call :prepare_copy_passes || goto :abort
 rem The live display takes over from here (2.8.0; owner, 2026-10-24: it
 rem stands in for the console output): it starts before the header, so
@@ -927,13 +989,10 @@ call :dashboard_start
 call :write_header
 call :log_pre_copy_findings
 call :dashboard_redraw
-rem The work, the record and the display's last frame with its pause,
-rem with the display's watch lock held open on handle 8 for their whole
-rem duration (2.6.0; 2.8.0 through the pause): the watchdog switches the
-rem console back when the lock opens without the end marker
-rem (:dashboard_watchdog_main). Then the normal screen, with a
-rem scrollback, gets the result block and the closing lines.
-(call :run_recorded_work) 8>"%temp_dashboard_watch_lock%"
+rem The work, the record and the display's last frame. Without the display
+rem the result block and the closing lines follow on the console.
+call :run_recorded_work
+if defined display_open goto :end_run
 call :write_result_block console
 call :show_closing_lines
 goto :end_run
@@ -966,9 +1025,7 @@ exit /b 0
 rem --- The work under the live display ---------------------------------------
 :run_verified_work
 rem The copy (or not, by kind), the verification, the result and the
-rem display's end, called by MAIN with the watch lock held (2.6.0):
-rem :dashboard_finish writes the end marker before the lock is released, so
-rem the watchdog stays quiet at a normal end.
+rem display's rows for it (:run_recorded_work).
 if "%run_kind%"=="copy" (call :copy_evidence) else call :skip_copy
 call :verify_copy
 call :stage_script_copy
@@ -977,14 +1034,15 @@ call :dashboard_finish
 exit /b 0
 
 :run_recorded_work
-rem Everything under the watch lock (2.8.0): the work, then the summary
+rem The work, then the summary
 rem (the log's copy of the result block), the history, the seal, the
-rem record's write-back, the final verdict, and the display's last frame,
-rem which waits at the pause before the console leaves it
+rem record's write-back, the final verdict, and the display's last frame
 rem (:dashboard_finish_run; nothing without the display). Called by MAIN.
+call :save_display_state working
 call :run_verified_work
 call :write_summary
 call :write_history
+call :save_display_state recording
 call :write_seal
 call :publish_records
 call :work_out_final_result
@@ -999,22 +1057,20 @@ rem on screen only.
 call :confirm_nonforensic || goto :abort
 call :ask_plain_paths || goto :abort
 call :ask_verification || goto :abort
+call :show_check "Checking the clock, the volumes and this computer ..."
 call :init_plain_run || goto :abort
 call :hash_this_script
 call :check_environment
+call :show_check "Checking the source's sizes and the free space ..."
 call :prepare_copy_passes || goto :abort
-rem The live display from before the header to after the pause, as a
-rem forensic run's (MAIN above; 2.8.0): a non-forensic run has no log, so
-rem the header is the display's alone, and the summary is printed on the
-rem normal screen once the console is back on it.
+rem The live display from before the header on, as a forensic run's (MAIN
+rem above; 2.8.0): a non-forensic run has no log, so the header is the
+rem display's alone; without the display the summary follows on the console.
 call :dashboard_start
 call :write_header
 call :dashboard_redraw
-rem The work under the live display (2.7.0), with the display's watch lock
-rem held open on handle 8 for its whole duration, as a forensic run's
-rem (MAIN above): the watchdog switches the console back when the lock
-rem opens without the end marker.
-(call :run_plain_recorded_work) 8>"%temp_dashboard_watch_lock%"
+call :run_plain_recorded_work
+if defined display_open goto :end_run
 call :write_summary
 goto :end_run
 
@@ -1030,7 +1086,12 @@ rem cmd carries on with the rest of the line, read whole before: so cmd has
 rem no batch to ask about ("Terminate batch job"), and the exit code is the
 rem run's (in a plain loop Ctrl+C lost it: workshop fullscreen-2).
 rem exit_code is put in as the line is read; the last command sets it.
+rem An instance the line at :hand_over_to_display started hands its exit
+rem code on first (:write_display_exit_code); in the display the console is
+rem the line's to give back.
 call :cleanup_temp
+if defined display_role call :write_display_exit_code
+if defined display_open exit /b %exit_code%
 call :restore_console_code_page
 call :choose_closing_wait
 if "%closing_wait%"=="none" exit /b %exit_code%
@@ -1041,7 +1102,7 @@ echo The run is over. Close this window or press Ctrl+C to finish.
 
 :run_plain_work
 rem The non-forensic run's work under the live display (2.7.0), called by
-rem MAIN with the watch lock held: the copy passes with the display's lock
+rem :run_plain_recorded_work: the copy passes with the display's lock
 rem on handle 9 (the display helper ends when it opens; :copy_evidence is
 rem the model), the links left behind, the Copy row's result, the
 rem destination directory's attributes, the verification when it was
@@ -1059,11 +1120,69 @@ call :dashboard_finish
 exit /b 0
 
 :run_plain_recorded_work
-rem A non-forensic run's work and the display's last frame with its pause
-rem (2.8.0), under the watch lock; called by MAIN.
+rem A non-forensic run's work and the display's last frame (2.8.0); called
+rem by MAIN.
+call :save_display_state working
 call :run_plain_work
 call :dashboard_finish_run
 exit /b 0
+
+rem --- The display's hand-over (2.10.0) ------------------------------------
+:hand_over_to_display
+rem Reached with goto from MAIN, once :prepare_display has made this run's
+rem directory. The instance the user started ends here, and cmd carries on
+rem with the rest of this one line, read whole before: (goto) with no label
+rem ends the batch file. No batch is left that Ctrl+C could stop, so the
+rem line's later steps run whatever ends the run, the last of them setting
+rem the exit code. The plain output at a console goes over the same line,
+rem with nothing in the steps marked *. The steps, each a child cmd:
+rem   opening* the alternate screen and the first frame
+rem   work     this script again: the questions, the checks, the copy, the
+rem            records and the last frame; its last step writes the exit
+rem            code into exit_code.tmp (:write_display_exit_code)
+rem   wait*    a copy helper still painting ends first; then, if work drew a
+rem            last frame, until q or Ctrl+C. Every few seconds the window's
+rem            size is compared with the one last drawn for, and only when it
+rem            changed this script draws the frame again (:redraw_last_frame)
+rem   screen*  the cursor and the normal screen back, on the line itself:
+rem            the script may be on a drive unplugged by now
+rem   finish   this script again (:finish_display_run): after a stop, what is
+rem            known of it; with /nopause the result
+rem   chcp     the code page back, on the line too
+rem   judge    the exit code, from exit_code.tmp alone: 20, 21 or 22 when the
+rem            file is one line, this run's number and a 0, 1 or 2 (16 bytes
+rem            with its line end); anything else when it is missing, can't be
+rem            read, is longer or shorter, or holds another number or value.
+rem            It removes the directory too
+rem The exit code is judged so that nothing but this run's own whole "0" gives
+rem 0: it is tried last, and only the judge's exact 20 stands for it, a code
+rem no program that failed gives. Everything else is 1.
+rem A child is given names, never values: "%%x%%" here is %x% on its line and
+rem expanded by the child, once. The paths cross ENDLOCAL without quotes
+rem round the command's assignment, as :compose_update_arguments says.
+rem display_clear takes the names out of the user's environment again; a FOR
+rem would be abandoned after Ctrl+C (workshop fullscreen-1), SETs are not.
+set display_command="%script_path%"%update_arguments%
+set "display_screen_back=ver >nul"
+if "%display_first_role%"=="work" set "display_screen_back=(echo %escape_character%[?25h%escape_character%[?1049l%escape_character%[A)"
+set display_clear=set "evidence_robocopy_display_role=" ^& set "evidence_robocopy_display_run=" ^& set "evidence_robocopy_display_directory=" ^& set "evidence_robocopy_display_command=" ^& set "evidence_robocopy_started_at_prompt="
+endlocal ^
+ & set "evidence_robocopy_display_directory=%display_directory%" ^
+ & set "evidence_robocopy_display_run=%display_run%" ^
+ & set "evidence_robocopy_display_role=%display_first_role% %display_run%" ^
+ & set "evidence_robocopy_started_at_prompt=%started_at_prompt%" ^
+ & set evidence_robocopy_display_command=%display_command%^
+ & (goto) 2>nul ^
+ & "%ComSpec%" /d /v:off /c "if exist "%%evidence_robocopy_display_directory%%\opening.tmp" type "%%evidence_robocopy_display_directory%%\opening.tmp"" ^
+ & "%ComSpec%" /d /v:off /c "%%evidence_robocopy_display_command%%" ^
+ & set "evidence_robocopy_display_role=redraw %display_run%" ^
+ & "%ComSpec%" /d /v:off /c "(for /l %%N in (1,1,%DASHBOARD_HELPER_WAIT_SECONDS%) do @if exist "%%evidence_robocopy_display_directory%%\dashboard_pass.tmp" if not exist "%%evidence_robocopy_display_directory%%\dashboard_helper_done.tmp" "%tool_ping%" -n 2 127.0.0.1 >nul) & if exist "%%evidence_robocopy_display_directory%%\last_frame.tmp" for /l %%N in (1,1,1000000) do @("%tool_choice%" /c qr /n /t %DISPLAY_RESIZE_POLL_SECONDS% /d r >nul & if errorlevel 3 (exit) else if errorlevel 2 ("%tool_mode%" con >"%%evidence_robocopy_display_directory%%\window_now.tmp" 2>nul <nul & "%tool_fc%" /b "%%evidence_robocopy_display_directory%%\window_now.tmp" "%%evidence_robocopy_display_directory%%\dashboard_size.tmp" >nul 2>&1 || "%ComSpec%" /d /v:off /c %%evidence_robocopy_display_command^%%) else exit)" ^
+ & %display_screen_back% ^
+ & set "evidence_robocopy_display_role=finish %display_run%" ^
+ & "%ComSpec%" /d /v:off /c "%%evidence_robocopy_display_command%%" 2>nul ^
+ & (if not "%original_code_page%"=="unknown" "%tool_chcp%" %original_code_page% >nul 2>&1 <nul) ^
+ & "%ComSpec%" /d /v:off /c "(for %%F in ("%%evidence_robocopy_display_directory%%\exit_code.tmp") do @if "%%~zF"=="16" for %%C in (1 2 0) do @"%tool_findstr%" /x /l /c:"%%evidence_robocopy_display_run%% %%C" "%%evidence_robocopy_display_directory%%\exit_code.tmp" >nul 2>&1 && (rd /s /q "%%evidence_robocopy_display_directory%%" 2>nul & exit 2%%C)) & rd /s /q "%%evidence_robocopy_display_directory%%" 2>nul & exit 1" ^
+ & if errorlevel 23 (%display_clear% & "%ComSpec%" /d /c exit 1) else if errorlevel 22 (%display_clear% & "%ComSpec%" /d /c exit 2) else if errorlevel 21 (%display_clear% & "%ComSpec%" /d /c exit 1) else if errorlevel 20 (%display_clear% & "%ComSpec%" /d /c exit 0) else (%display_clear% & "%ComSpec%" /d /c exit 1)
 
 rem ============================ FUNCTIONS ====================================
 
@@ -1143,7 +1262,8 @@ echo                            copy or relocate (below): copy
 echo                            /nonforensic: 1 (continue), 1 (compare), and
 echo                              1 (continue) when the destination isn't empty
 echo   /nopause               no wait at the end; the exit code is the result; no
-echo                          art at the start
+echo                          art at the start; the result is printed after
+echo                          the display has closed
 echo   /redraw ^<seconds^>      the live display's redraw interval, 1 to %DASHBOARD_REDRAW_MAX_SECONDS%
 echo                          (default %DASHBOARD_POLL_SECONDS%): the loops redraw at most this often
 echo                          and the copy's progress is read this often. Cost on
@@ -1169,10 +1289,11 @@ echo   it; the run's own record is not in it either way. A Windows file server
 echo   kept nothing of a /j copy in its own cache (one server tested); other
 echo   servers and NAS devices aren't known.
 echo Run as administrator to use backup mode (/b).
-echo A run shows its progress in a live display on the console
+echo A run takes place in a live display on the console
 echo   (Windows 10 or later, not the legacy console), drawn on the console's
-echo   second screen and laid out for the window at each redraw: make the
-echo   window larger at any time. The progress block (the RESULT, each
+echo   second screen from the first question to the result, and laid out for
+echo   the window at each redraw: make the window larger at any time. While
+echo   the run works, the progress block (the RESULT, each
 echo   check's status or bar, the file in hand, the last failures and
 echo   warnings) always; above it, with room, the Source and Destination
 echo   columns with the History row (the set's runs, then this one), then
@@ -1180,8 +1301,8 @@ echo   the environment; at the top, with rows still to spare, the %BRAND_NAME%
 echo   art. Under %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS% it shows one line asking for a
 echo   larger window. The display stands in for the console output: the
 echo   header and the summary go to the log; at the end it shows the result,
-echo   the seal's SHA-256 and the log's location and waits at the pause, and
-echo   the normal screen then gets the result block and those lines. Set
+echo   the seal's SHA-256 and the log's location until q or Ctrl+C is
+echo   pressed. The console then shows what it showed before the run. Set
 echo   EVIDENCE_ROBOCOPY_PLAIN=1 for the plain output instead (the header,
 echo   robocopy's lines, a line per hashed file, the summary), e.g. when the
 echo   output is captured. From %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% columns the display's Source and
@@ -1291,6 +1412,9 @@ set "input_state="
 set "start_utc_iso="
 set "script_check_ran="
 set "stopped_coverage="
+set "stopped_copy="
+set "stopped_checks="
+set "stopped_record="
 set "run_mode="
 set "run_kind="
 set "history_base_path="
@@ -1322,14 +1446,22 @@ rem runs). Each row of SYSTEM_TOOLS (CONFIG, "External programs") into
 rem tool_<name>: the file's full path under %SystemRoot%, or empty when it
 rem isn't there. A required program missing stops the run (abort_reason,
 rem exit 1) before the console is switched or anything is written.
+rem A program that is there is set in place: CALL's search for a label took
+rem most of a row's time, and the script starts two or three times a run
+rem (2.10.0).
 set "system_tools_missing="
-for %%T in (%SYSTEM_TOOLS%) do call :resolve_system_tool %%T
+for %%T in (%SYSTEM_TOOLS%) do (
+    call set "tool_%%T=%%SystemRoot%%\%%SYSTEM_TOOL_%%T_FILE%%"
+    setlocal EnableDelayedExpansion
+    if exist "!tool_%%T!" (endlocal) else (endlocal & call :resolve_system_tool %%T)
+)
 if not defined system_tools_missing exit /b 0
 set "abort_reason=Not found in the Windows directory (%SystemRoot%):%system_tools_missing%. This script runs only Windows' own copies of the programs it uses, by their full paths; nothing is copied or written without them."
 exit /b 1
 
 :resolve_system_tool  name
-rem Caller's scope (:resolve_system_tools): one row.
+rem Caller's scope (:resolve_system_tools for one that isn't there;
+rem :display_run_is_complete for the one it needs): one row.
 call :copy_variable SYSTEM_TOOL_%~1_FILE resolve_tool_file
 call :copy_variable SYSTEM_TOOL_%~1_REQUIRED resolve_tool_required
 set "tool_%~1=%SystemRoot%\%resolve_tool_file%"
@@ -1513,11 +1645,13 @@ endlocal & set "argument_redraw_seconds=%redraw_seconds%" & set "abort_reason="
 exit /b 0
 
 :compose_update_arguments
-rem /update's hand-over (MAIN, 2.7.0): the mode and the options this run
-rem was given, as the words of the updated script's command line, into
-rem update_arguments: /nonforensic, /check or /relocate; /yes-to-all,
-rem /nopause, /redraw <n>; /source "<path>" and /destination "<path>" as
-rem given. Rebuilt from what the parser kept, never from the raw command
+rem /update's hand-over (MAIN, 2.7.0) and the display's (2.10.0,
+rem :hand_over_to_display): the mode and the options this run was given, as
+rem the words of the next instance's command line, into update_arguments:
+rem /nonforensic, /check or /relocate; /yes-to-all, /nopause, /redraw <n>,
+rem /no-update-check (never with /update); /source "<path>" and
+rem /destination "<path>" as given. Rebuilt from what the parser kept, never
+rem from the raw command
 rem line; delayed expansion is off here, so "!" in a path survives; a "%"
 rem in a path is not expanded again (a variable's value is taken as it
 rem is). Each path sits inside its own quotes on every line that parses
@@ -1535,6 +1669,7 @@ if not "%run_kind%"=="copy" set "update_arguments=%update_arguments% %run_kind_s
 if defined argument_yes_to_all set "update_arguments=%update_arguments% /yes-to-all"
 if defined argument_nopause set "update_arguments=%update_arguments% /nopause"
 if defined argument_redraw_seconds set "update_arguments=%update_arguments% /redraw %argument_redraw_seconds%"
+if defined argument_no_update_check set "update_arguments=%update_arguments% /no-update-check"
 if defined argument_source set update_arguments=%update_arguments% /source "%argument_source%"
 if defined argument_destination set update_arguments=%update_arguments% /destination "%argument_destination%"
 exit /b 0
@@ -1679,6 +1814,13 @@ rem github.com while the prompts are answered. :finish_latest_release_check
 rem reads the answer before the header is written. The texts start as "not
 rem checked", in case the answer never comes.
 call :init_latest_release_texts || exit /b 0
+rem /update asked already (:prepare_display_after_update).
+if defined display_directory if exist "%display_directory%\latest_release.tmp.done" (
+    set "temp_update_check=%display_directory%\latest_release.tmp"
+    set "temp_update_check_done=%display_directory%\latest_release.tmp.done"
+    set "latest_release_check_started=1"
+    exit /b 0
+)
 del "%temp_update_check%" "%temp_update_check_done%" >nul 2>&1
 set "evidence_robocopy_update_check=%temp_update_check%"
 set "evidence_robocopy_update_check_script=%script_path%"
@@ -1862,8 +2004,7 @@ rem Reached from MAIN's block when the copy failed (the file is unchanged):
 rem the warning, then the normal run from where MAIN left off.
 set "update_problem=this script's file (%script_path%) couldn't be replaced: read-only, open in another program, or no permission to write it"
 call :report_update_failure
-if "%run_mode%"=="nonforensic" goto :main_nonforensic
-goto main_after_update
+goto main_update_settled
 :update_failed
 call :report_update_failure
 exit /b 0
@@ -1900,8 +2041,9 @@ if defined is_elevated (
     set "msg=[INFO] Not running as administrator: files your account can't read will fail to copy."
 )
 set "elevation_noted=1"
+set "display_notice=%msg%"
 call :show msg
-echo.
+if not defined display_open echo.
 exit /b 0
 
 :elevation_check_fsutil
@@ -1966,8 +2108,9 @@ rem plain output robocopy shows its ETA and percentage (/eta) on the
 rem console. With the live display (2.7.0) robocopy writes its output to
 rem the run's temporary file in TEMP instead (/unilog, as a forensic run's
 rem passes do: :run_copy_pass), which the display helper reads for the
-rem copy's progress and :cleanup_temp deletes at the end (the watchdog
-rem after a Ctrl+C); its console output goes to nul (it would paint over
+rem copy's progress and :cleanup_temp deletes at the end (after a Ctrl+C,
+rem :remove_stopped_run_files); its console output goes to nul (it would
+rem paint over
 rem the display) and /np leaves out the percentages the display shows
 rem itself (a pass marked PASS_<id>_PERCENTAGES runs without it, as in a
 rem forensic run). Nothing of it is kept.
@@ -2203,6 +2346,7 @@ rem anything else. The move is recorded in the run record
 rem (:write_relocation_record), sealed with it.
 set "msg=Moving %relocate_from_path% to %relocate_target_path% ..."
 call :show msg
+call :save_display_state working
 move "%relocate_from_path%" "%relocate_target_path%" >nul 2>&1
 set "relocate_move_exit_code=%errorlevel%"
 set "relocate_old_present="
@@ -2470,9 +2614,11 @@ set "question_line_1=  The destination is on the source set's volume (%offer_sou
 set "question_line_2=  copy: the set is copied there"
 set "question_line_3=  relocate: the set is moved there without copying (a relocation, recorded as /relocate records it, so later copies don't warn that it was moved)"
 set "question_line_count=3"
+set "offer_answer=copy"
 if defined argument_yes_to_all (
-    call :write_question
-    echo ^> copy ^(answered by /yes-to-all^)
+    call :note_answer offer_answer "answered by /yes-to-all"
+    if not defined display_open call :write_question
+    if not defined display_open echo ^> copy ^(answered by /yes-to-all^)
     exit /b 0
 )
 set "offer_relocation_attempts=0"
@@ -2483,12 +2629,14 @@ if %offer_relocation_attempts% gtr %MAX_PROMPT_ATTEMPTS% (
     exit /b 1
 )
 call :ask_question
-if not defined question_answer if defined question_default exit /b 0
-call :question_answer_is copy && exit /b 0
+if not defined question_answer if defined question_default (call :note_answer offer_answer & exit /b 0)
+call :question_answer_is copy && (call :note_answer offer_answer & exit /b 0)
 call :question_answer_is relocate && goto offer_relocation_move
 set "question_refusal=Invalid input: enter copy or relocate"
 goto offer_relocation_ask
 :offer_relocation_move
+set "offer_answer=relocate"
+call :note_answer offer_answer
 rem The empty directories (an empty evidence-named one inside, then the
 rem set directory itself: D2 and D3; D4's doesn't exist yet) are removed
 rem with rd, which fails on anything else.
@@ -3454,7 +3602,7 @@ set "question_line_2=  2. Do not compare"
 set "question_line_count=2"
 call :ask_choice verification_answer "1 2" || exit /b 1
 if "%verification_answer%"=="1" (set "verification_enabled=1") else set "verification_enabled=0"
-echo.
+if not defined display_open echo.
 exit /b 0
 
 rem -- Run setup --------------------------------------------------------------
@@ -3485,6 +3633,7 @@ set "log_destination_path=%destination_run_dir%\%log_file_name%"
 set "log_destination_text=%log_destination_path%"
 call :choose_temp_dir || exit /b 1
 call :set_temp_file_names
+call :save_display_state checks
 rem Staging: records\ goes to this run's record in the records directory, root\
 rem to the destination set directory (script copy, history). See
 rem :publish_records.
@@ -3543,6 +3692,7 @@ set "run_utc_stamp=%utc_compact%"
 set "log_destination_text=none (non-forensic run)"
 call :choose_temp_dir || exit /b 1
 call :set_temp_file_names
+call :save_display_state checks
 set "plain_hash_csv_source=%temp_path_prefix%_hashes_source.csv"
 set "plain_hash_csv_destination=%temp_path_prefix%_hashes_destination.csv"
 set "staged_hash_csv_source=%plain_hash_csv_source%"
@@ -3570,11 +3720,17 @@ if not defined temp_dir (
     set "abort_reason=No temporary directory found (TEMP, TMP or LOCALAPPDATA\Temp)."
     exit /b 1
 )
-set "temp_path_prefix=%temp_dir%\%TOOL_NAME%_%run_utc_stamp%_%RANDOM%"
+set "temp_run_name=%run_utc_stamp%_%RANDOM%"
+set "temp_path_prefix=%temp_dir%\%TOOL_NAME%_%temp_run_name%"
 exit /b 0
 
 :set_temp_file_names
-rem Working files in TEMP, all deleted by :cleanup_temp.
+rem Working files in TEMP, all deleted by :cleanup_temp. With the display
+rem (2.10.0) its own files and the lists it shows are in the run's display
+rem directory, where the last frame is still drawn from them when the others
+rem are gone.
+set "display_file_prefix=%temp_path_prefix%_"
+if defined display_directory set "display_file_prefix=%display_directory%\"
 set "temp_file_list=%temp_path_prefix%_list.tmp"
 set "temp_metadata_list=%temp_path_prefix%_metadata.tmp"
 set "temp_custody_copy=%temp_path_prefix%_custody_copy.tmp"
@@ -3592,8 +3748,8 @@ set "temp_hash_rows_custody=%temp_path_prefix%_custody.tmp"
 set "temp_custody_list=%temp_path_prefix%_custody_list.tmp"
 set "temp_compare_lines=%temp_path_prefix%_compare.tmp"
 set "temp_compare_lines_sorted=%temp_path_prefix%_compare_sorted.tmp"
-set "temp_summary_warnings=%temp_path_prefix%_summary_warnings.tmp"
-set "temp_summary_failures=%temp_path_prefix%_summary_failures.tmp"
+set "temp_summary_warnings=%display_file_prefix%summary_warnings.tmp"
+set "temp_summary_failures=%display_file_prefix%summary_failures.tmp"
 set "temp_warnings=%temp_path_prefix%_warnings.tmp"
 set "temp_clock_status=%temp_path_prefix%_clock.tmp"
 set "temp_housekeeping_source=%temp_path_prefix%_housekeeping_source.tmp"
@@ -3607,24 +3763,22 @@ set "temp_predating_records=%temp_path_prefix%_predating_records.tmp"
 set "temp_sealed_history_source=%temp_path_prefix%_sealed_history_source.tmp"
 set "temp_sealed_history_destination=%temp_path_prefix%_sealed_history_destination.tmp"
 set "temp_count=%temp_path_prefix%_count.tmp"
-set "temp_dashboard_pass=%temp_path_prefix%_dashboard_pass.tmp"
-set "temp_dashboard_lock=%temp_path_prefix%_dashboard.lock"
-set "temp_dashboard_helper_done=%temp_path_prefix%_dashboard_helper_done.tmp"
-set "temp_dashboard_lists=%temp_path_prefix%_dashboard_lists.tmp"
-set "temp_dashboard_count=%temp_path_prefix%_dashboard_count.tmp"
-set "temp_dashboard_list_tail=%temp_path_prefix%_dashboard_list_tail.tmp"
-set "temp_dashboard_copy_tail=%temp_path_prefix%_dashboard_copy_tail.tmp"
-set "temp_dashboard_started_lines=%temp_path_prefix%_dashboard_started_lines.tmp"
-set "temp_dashboard_error_lines=%temp_path_prefix%_dashboard_error_lines.tmp"
-set "temp_dashboard_size=%temp_path_prefix%_dashboard_size.tmp"
-set "temp_dashboard_environment=%temp_path_prefix%_dashboard_environment.tmp"
-set "temp_dashboard_header_sections=%temp_path_prefix%_dashboard_header_sections.tmp"
-set "temp_dashboard_header_sections_raw=%temp_path_prefix%_dashboard_header_sections_raw.tmp"
-set "temp_dashboard_watch_lock=%temp_path_prefix%_dashboard_watch.lock"
-set "temp_dashboard_watch_end=%temp_path_prefix%_dashboard_watch_end.tmp"
-set "temp_dashboard_watch_done=%temp_path_prefix%_dashboard_watch_done.tmp"
-set "temp_dashboard_closing=%temp_path_prefix%_dashboard_closing.tmp"
-set "temp_dashboard_closing_raw=%temp_path_prefix%_dashboard_closing_raw.tmp"
+set "temp_dashboard_pass=%display_file_prefix%dashboard_pass.tmp"
+set "temp_dashboard_lock=%display_file_prefix%dashboard.lock"
+set "temp_dashboard_helper_done=%display_file_prefix%dashboard_helper_done.tmp"
+set "temp_dashboard_lists=%display_file_prefix%dashboard_lists.tmp"
+set "temp_dashboard_count=%display_file_prefix%dashboard_count.tmp"
+set "temp_dashboard_list_tail=%display_file_prefix%dashboard_list_tail.tmp"
+set "temp_dashboard_copy_tail=%display_file_prefix%dashboard_copy_tail.tmp"
+set "temp_dashboard_started_lines=%display_file_prefix%dashboard_started_lines.tmp"
+set "temp_dashboard_error_lines=%display_file_prefix%dashboard_error_lines.tmp"
+set "temp_dashboard_size=%display_file_prefix%dashboard_size.tmp"
+set "temp_dashboard_environment=%display_file_prefix%dashboard_environment.tmp"
+set "temp_dashboard_header_sections=%display_file_prefix%dashboard_header_sections.tmp"
+set "temp_dashboard_header_sections_raw=%display_file_prefix%dashboard_header_sections_raw.tmp"
+set "temp_dashboard_result=%display_file_prefix%dashboard_result.tmp"
+set "temp_dashboard_closing=%display_file_prefix%dashboard_closing.tmp"
+set "temp_dashboard_closing_raw=%display_file_prefix%dashboard_closing_raw.tmp"
 set "temp_copy_pass_listing=%temp_path_prefix%_copy_pass_listing.tmp"
 rem The FOR /F rework's files (2.5.0): every listing or search a loop reads
 rem goes to a file first and is read from there (:list_directory), so no
@@ -3641,8 +3795,8 @@ set "temp_record_match=%temp_path_prefix%_record_match.tmp"
 set "temp_record_files_expected=%temp_path_prefix%_record_files_expected.tmp"
 set "temp_robocopy_numbered=%temp_path_prefix%_robocopy_numbered.tmp"
 set "temp_link_listing=%temp_path_prefix%_link_listing.tmp"
-set "temp_summary_warnings_wrapped=%temp_path_prefix%_summary_warnings_wrapped.tmp"
-set "temp_summary_failures_wrapped=%temp_path_prefix%_summary_failures_wrapped.tmp"
+set "temp_summary_warnings_wrapped=%display_file_prefix%summary_warnings_wrapped.tmp"
+set "temp_summary_failures_wrapped=%display_file_prefix%summary_failures_wrapped.tmp"
 exit /b 0
 
 :hash_this_script
@@ -8191,8 +8345,8 @@ rem console). With the record kept in staging instead (a failed seal or
 rem write-back): where it is and its seal's SHA-256, without asking for that
 rem to be recorded as the set's. Otherwise nothing: the Record written row
 rem says what happened. (Owner, 2026-10-17, both.) target: console (the
-rem default: MAIN, on the normal screen) or file (the display's last frame
-rem and the watchdog's end-state file, 2.8.0).
+rem default: MAIN, the plain output) or file (the display's last frame,
+rem and what /nopause prints after it).
 set "closing_target=%~1"
 if not defined closing_target set "closing_target=console"
 if defined record_kept_in_staging goto show_closing_lines_kept
@@ -8736,11 +8890,13 @@ rem Caller's scope (:ask_question, or the questions /yes-to-all answers):
 rem the question in the plain output: a light rule, the question with its
 rem default, its lines, and the refusal of the last answer just above the
 rem "> ". The empty line before it is left out for the first question,
-rem which follows a notice that ends with one.
-if defined question_asked echo(
-set "question_asked=1"
+rem which follows a notice that ends with one. In the display the same lines
+rem are its frame's (:draw_question).
 set "question_heading=%question_text%"
 if defined question_default set "question_heading=%question_text% (default: %question_default%)"
+if defined display_open goto draw_question
+if defined question_asked echo(
+set "question_asked=1"
 call :show RULE_LIGHT
 call :show question_heading
 for /l %%N in (1,1,%question_line_count%) do call :show question_line_%%N
@@ -8809,15 +8965,16 @@ if %choice_attempts% gtr %MAX_PROMPT_ATTEMPTS% (
     exit /b 1
 )
 call :ask_question
-for %%C in (%~2) do call :question_answer_is %%C && (set "%~1=%%C" & exit /b 0)
+for %%C in (%~2) do call :question_answer_is %%C && (set "%~1=%%C" & call :note_choice %%C & exit /b 0)
 set "question_refusal=Invalid input: enter one of %~2"
 goto ask_choice_loop
 :ask_choice_yes_to_all
-call :write_question
+if not defined display_open call :write_question
 set "choice_first="
 for %%C in (%~2) do if not defined choice_first set "choice_first=%%C"
 set "%~1=%choice_first%"
-echo ^> %choice_first% ^(answered by /yes-to-all^)
+call :note_choice %choice_first% "answered by /yes-to-all"
+if not defined display_open echo ^> %choice_first% ^(answered by /yes-to-all^)
 exit /b 0
 
 :ask_directory  side  name  mustExist  allowDefault
@@ -8859,15 +9016,18 @@ if defined question_answer goto ask_directory_typed
 if not defined question_default goto ask_directory_check
 set "normalise_path_input=%question_default%"
 set "default_source_taken=1"
+call :note_answer normalise_path_input
 goto ask_directory_check
 :ask_directory_typed
 rem On a line of its own, reached only with an answer: on an undefined
 rem variable the substitution would leave its own text. The quotes go here,
 rem so that "&" in a pasted, quoted path stays inside the line's own.
 set "normalise_path_input=%question_answer:"=%"
+call :note_answer normalise_path_input
 goto ask_directory_check
 :ask_directory_from_argument
 call :copy_variable %directory_argument_name% normalise_path_input
+call :note_answer normalise_path_input "from the command line"
 set "msg=%question_text% (from the command line): %normalise_path_input%"
 call :show msg
 set "question_asked=1"
@@ -9456,8 +9616,8 @@ rem change a sealed file (round 13: the certutil retry's notes during the
 rem write-back's read-back went into the kept log). lineKind
 rem "continuation" (:emit_wrapped's further lines) is never coloured: a
 rem status starts a text, and a further line may hold the rest of an
-rem evidence name. While the live display is active (from before the
-rem header to after the pause, 2.8.0), the console copy is left out: the
+rem evidence name. Inside the display (display_open; 2.8.0, and since 2.10.0
+rem from the first question on), the console copy is left out: the
 rem header and the summary then reach the log alone, the display shows
 rem the run's progress, and [WARN] and [FAIL] lines reach it through the
 rem summary's lists; the log copy is written as always.
@@ -9470,7 +9630,7 @@ if "%~2"=="file" (
     endlocal & exit /b 0
 )
 if "%~2"=="log" goto emit_line_to_log
-if defined dashboard_active goto emit_line_to_log
+if defined display_open goto emit_line_to_log
 if defined line if defined console_colour if not "%~3"=="continuation" call :colour_for_console line
 echo(!line!
 :emit_line_to_log
@@ -9535,8 +9695,7 @@ rem 5 and continues from column 30. target: log (the copy sealed with the
 rem log), console (the last thing on screen; in a forensic run, after the
 rem record's write-back, with a row for it and a verdict that includes it,
 rem and counts that include its warnings and failures) or file (the
-rem console's form into emit_line_file_path: the watchdog's end-state
-rem file, 2.8.0).
+rem console's form into emit_line_file_path: the display's last frame).
 setlocal
 set "block_target=%~1"
 set "block_verdict=%verdict%"
@@ -9557,13 +9716,15 @@ set "block_warnings=%block_warning_count%"
 set "block_failures=%block_failure_count%"
 if %block_warning_count% equ 0 set "block_warnings=none"
 if %block_failure_count% equ 0 set "block_failures=none"
-rem Where the lists are: above the block in the log, the plain output and
-rem a non-forensic run; in the log alone after a forensic run's display
-rem (2.8.1, round 15.3: since 2.8.0 its summary goes to the log only, so
-rem the normal screen and the watchdog's end-state file have none above).
+rem Where the lists are: above the block in the log and the plain output;
+rem in the log alone after a forensic run's display (2.8.1, round 15.3:
+rem since 2.8.0 its summary goes to the log only); nowhere once a
+rem non-forensic run's display has closed, so nothing is said of them.
 set "block_lists_place=listed above"
 if not "%block_target%"=="log" if "%run_mode%"=="forensic" if "%dashboard_mode%"=="live" set "block_lists_place=listed in the log"
-set "block_line=  Warnings: %block_warnings%, Failures: %block_failures% (%block_lists_place%)"
+if "%run_mode%"=="nonforensic" if defined display_open set "block_lists_place="
+set "block_line=  Warnings: %block_warnings%, Failures: %block_failures%"
+if defined block_lists_place set "block_line=%block_line% (%block_lists_place%)"
 if %block_warning_count% equ 0 if %block_failure_count% equ 0 set "block_line=  Warnings: none, Failures: none"
 call :emit_line block_line %block_target%
 call :write_finished_line %block_target%
@@ -9744,7 +9905,7 @@ if %item_count% equ 0 (
     endlocal & exit /b 0
 )
 if defined log_ready if exist "%wrapped_path%" type "%wrapped_path%" >>"%log_staged_path%" 2>nul
-if defined dashboard_active (endlocal & exit /b 0)
+if defined display_open (endlocal & exit /b 0)
 if exist "%wrapped_path%" for /f "usebackq delims=" %%L in ("%wrapped_path%") do (
     set "list_line=%%L"
     call :echo_list_line
@@ -9880,14 +10041,18 @@ rem working files (:cleanup_temp). The second file takes the output of the
 rem list-only robocopy that confirms a directory was read
 rem (:confirm_directory_readable); its _count and _tail files are the
 rem summary reader's working files for it (:read_robocopy_summary).
+rem With the display they are in its directory (2.10.0), so a run stopped at
+rem a question leaves none of them behind.
 call :choose_temp_dir || exit /b 1
-set "temp_directory_listing=%temp_dir%\%TOOL_NAME%_listing_%RANDOM%.tmp"
-set "temp_directory_probe=%temp_dir%\%TOOL_NAME%_probe_%RANDOM%.tmp"
+set "question_time_prefix=%temp_dir%\%TOOL_NAME%"
+if defined display_directory set "question_time_prefix=%display_directory%\%TOOL_NAME%"
+set "temp_directory_listing=%question_time_prefix%_listing_%RANDOM%.tmp"
+set "temp_directory_probe=%question_time_prefix%_probe_%RANDOM%.tmp"
 set "temp_directory_probe_count=%temp_directory_probe%.count"
 set "temp_directory_probe_tail=%temp_directory_probe%.tail"
-set "temp_update_check=%temp_dir%\%TOOL_NAME%_update_check_%RANDOM%.tmp"
+set "temp_update_check=%question_time_prefix%_update_check_%RANDOM%.tmp"
 set "temp_update_check_done=%temp_update_check%.done"
-set "temp_typed_answer=%temp_dir%\%TOOL_NAME%_typed_answer_%RANDOM%.tmp"
+set "temp_typed_answer=%question_time_prefix%_typed_answer_%RANDOM%.tmp"
 exit /b 0
 
 :is_volume_root  pathVar
@@ -9941,8 +10106,14 @@ exit /b 0
 
 :cleanup_temp
 rem Delete this run's temporary files; a failed delete never stops the run.
+rem With the display (2.10.0) the second row's are in its directory and go
+rem with it, at the end of the line at :hand_over_to_display: the last frame
+rem is drawn from them until the user leaves.
 setlocal EnableDelayedExpansion
-for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_listing_numbered temp_listing_line temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_update_check temp_update_check_done temp_typed_answer temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_summary_warnings temp_summary_failures temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_watch_lock temp_dashboard_watch_end temp_dashboard_watch_done temp_dashboard_closing temp_dashboard_closing_raw temp_copy_pass_listing temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing temp_summary_warnings_wrapped temp_summary_failures_wrapped plain_hash_csv_source plain_hash_csv_destination) do (
+for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_listing_numbered temp_listing_line temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
+    if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
+)
+if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 rem The staging directories go only if empty: if they still hold records,
@@ -9974,12 +10145,13 @@ if defined log_ready (
     set "msg=The log of this stopped run is kept here: %log_staged_path%"
     call :show msg
 )
+if defined display_open call :draw_stopped_run
 if not defined input_state call :read_input_state
 goto :end_run
 
 :choose_closing_wait
 rem closing_wait (:end_run): none with /nopause, with redirected input (no
-rem one to press a key), after the live display's own pause, or from an
+rem one to press a key), or from an
 rem open Command Prompt, which stays when the run ends: a cmd that was
 rem started to run this file alone has /c on its command line. PowerShell
 rem starts it that way too and can't be told from a double-click, so it
@@ -9987,7 +10159,6 @@ rem waits. "any key" (a plain PAUSE) where the input's kind isn't known:
 rem the loop would spin on redirected input. Otherwise ctrl+c.
 set "closing_wait=none"
 if defined argument_nopause exit /b 0
-if defined dashboard_paused exit /b 0
 if "%input_state%"=="redirected" exit /b 0
 call :is_open_command_prompt && exit /b 0
 set "closing_wait=ctrl+c"
@@ -9995,7 +10166,9 @@ if not "%input_state%"=="console" set "closing_wait=any key"
 exit /b 0
 
 :is_open_command_prompt
-rem Exit 0 if the cmd running this file has no /c on its command line.
+rem Exit 0 if the cmd running this file has no /c on its command line, or
+rem if /update started this file from one that hasn't (MAIN).
+if defined evidence_robocopy_started_at_prompt exit /b 0
 setlocal EnableDelayedExpansion
 set "cmd_start_line=!cmdcmdline!"
 if "!cmd_start_line:/c=!"=="!cmd_start_line!" (endlocal & exit /b 0)
@@ -10005,14 +10178,18 @@ endlocal & exit /b 1
 rem The result block of a run stopped before its work (:abort): what was not
 rem done, why, a row for each check (only the Script check can have run: it
 rem comes before the copy), and when it stopped. A Script row's pointers
-rem to sections this run never wrote are left out.
+rem to sections this run never wrote are left out. A run stopped at its
+rem work gives its own words for the rows (stopped_copy, _checks, _record:
+rem :write_stopped_display_block).
 setlocal
 set "stopped_what=nothing was copied"
 if "%run_kind%"=="check" set "stopped_what=nothing was verified or recorded"
 if "%run_kind%"=="relocate" set "stopped_what=the set was not moved, nothing was verified"
 if defined stopped_coverage set "stopped_what=%stopped_coverage%"
-set "stopped_not_run=NOT RUN"
-set "stopped_script=NOT RUN"
+if not defined stopped_copy set "stopped_copy=NOT RUN"
+if not defined stopped_checks set "stopped_checks=NOT RUN"
+if not defined stopped_record set "stopped_record=NOT RUN"
+set "stopped_script=%stopped_checks%"
 if defined script_check_ran set "stopped_script=%result_script: (see Warnings)=%"
 if defined script_check_ran set "stopped_script=%stopped_script: (see Script above, and Failures)=%"
 set "block_line=" & call :emit_line block_line %~1
@@ -10020,11 +10197,11 @@ set "block_line=%RULE_HEAVY%" & call :emit_line block_line %~1
 call :write_result_line STOPPED stopped_what %~1
 call :write_check_row "Reason" abort_reason %~1
 if not "%run_mode%"=="nonforensic" call :write_check_row "Script" stopped_script %~1
-call :write_check_row "Copy" stopped_not_run %~1
-call :write_check_row "Metadata" stopped_not_run %~1
-if not "%run_mode%"=="nonforensic" call :write_check_row "Run records" stopped_not_run %~1
-call :write_check_row "Hash (SHA-256)" stopped_not_run %~1
-if not "%run_mode%"=="nonforensic" call :write_check_row "Record written" stopped_not_run %~1
+call :write_check_row "Copy" stopped_copy %~1
+call :write_check_row "Metadata" stopped_checks %~1
+if not "%run_mode%"=="nonforensic" call :write_check_row "Run records" stopped_checks %~1
+call :write_check_row "Hash (SHA-256)" stopped_checks %~1
+if not "%run_mode%"=="nonforensic" call :write_check_row "Record written" stopped_record %~1
 call :write_finished_line %~1
 set "block_line=%RULE_HEAVY%" & call :emit_line block_line %~1
 endlocal & exit /b 0
@@ -10032,24 +10209,22 @@ endlocal & exit /b 0
 rem -- Live display (the dashboard) -------------------------------------------
 rem Console only; forensic runs, and non-forensic runs since 2.7.0 (the
 rem same screen; the rows a non-forensic run has nothing for read NONE:
-rem :dashboard_set_rows_without_records). From :dashboard_start (after
-rem the header) to
-rem :dashboard_finish (before the summary) the console is switched to its
-rem alternate screen (2.6.0; the header stays on the normal screen, where
-rem the summary follows it after the switch back) and the whole screen is
-rem redrawn there for the window as it is: the progress block (the result
+rem :dashboard_set_rows_without_records). The display holds the console's
+rem alternate screen for the whole run (2.10.0: the line at
+rem :hand_over_to_display opens and closes it; the questions, the checks and
+rem a stopped run have frames of their own, :draw_display_frame). From
+rem :dashboard_start (before the header) on the whole screen is
+rem redrawn for the window as it is: the progress block (the result
 rem block's checks with a status or a bar, the item in hand, the last
 rem failures and warnings; the summary lists them all), and above it, when
 rem the window has the rows, the header's Source and Destination sections
-rem and the environment (:dashboard_layout). While it is active, lines the
-rem run writes to the console go to the log alone (:emit_line). The display
+rem and the environment (:dashboard_layout); at the end the result block
+rem takes the progress block's place (:dashboard_finish_run). The display
 rem reads the run's counters and never changes a check, a record or the exit
 rem code; a value it can't read shows as starting or unknown, never as done.
-rem Mode (dashboard_mode): live where the console takes VT sequences
-rem (:init_console_vt) and EVIDENCE_ROBOCOPY_PLAIN isn't set, off otherwise
-rem (the plain output). A watchdog, a second instance of this script,
-rem switches the console back if the run dies in the alternate screen
-rem (:dashboard_watchdog_main). The section sits at the end of the file on
+rem Mode (dashboard_mode): live, or off (the plain output) where
+rem :init_dashboard or :prepare_display say so. The section sits at the end
+rem of the file on
 rem purpose: cmd finds a label by scanning forward from the caller and
 rem wrapping, so helpers placed above the per-file loops would slow every
 rem call those loops make (workshop, 2026-10-18); the loops call only
@@ -10069,8 +10244,8 @@ set "dashboard_hash_detail="
 for %%S in (%DASHBOARD_STAGES%) do set "dashboard_%%S_text=waiting"
 for %%S in (%DASHBOARD_STAGES%) do set "dashboard_%%S_bar="
 set "dashboard_result_text=pending"
-set "dashboard_paused="
 set "dashboard_final_frame="
+set "dashboard_lists_hidden="
 set "dashboard_closing_lines=0"
 set "run_history_current_failed="
 set "console_window_rows=unknown"
@@ -10078,16 +10253,20 @@ set "console_window_columns=unknown"
 set "dashboard_static_columns="
 set "dashboard_environment_lines=0"
 set "dashboard_header_sections_lines=0"
-set "dashboard_stop_state_text="
-set "dashboard_stop_record_text="
 rem The title names the project and version first (2.9.4; owner,
 rem 2026-11-15): seen at every size the display is drawn at (from
 rem DASHBOARD_MIN_WINDOW_COLUMNS x _ROWS), where the art needs rows to
 rem spare.
 set "dashboard_title_text=%BRAND_NAME% %TOOL_VERSION% - Progress (the header and the summary are in the log)"
+set "display_heading=%BRAND_NAME% %TOOL_VERSION% (%TOOL_NAME%): %BRAND_TAGLINE%"
+set "display_tip=Ctrl+C stops the run. A click in this window can pause it until Esc or Enter."
+set "display_leave_text=The run is over. Press q or Ctrl+C to leave."
+set "display_answer_count=0"
+set "display_check_shown="
+set "display_stopped_frame="
 set "dashboard_lists_rest_text=all in the log"
 if "%run_mode%"=="nonforensic" set "dashboard_title_text=%BRAND_NAME% %TOOL_VERSION% - Progress (console only; no log and no records: /nonforensic)"
-if "%run_mode%"=="nonforensic" set "dashboard_lists_rest_text=all in the summary that follows"
+if "%run_mode%"=="nonforensic" set "dashboard_lists_rest_text="
 rem The banner's art (:show_banner): the art at the top of this file,
 rem with this version; dashboard_banner_rows is its height in the
 rem display, with the empty line below it.
@@ -10121,8 +10300,17 @@ set "rule=%RULE_LIGHT%"
 for /l %%I in (1,1,5) do set "bar_full=!bar_full!!bar_full!" & set "bar_empty=!bar_empty!!bar_empty!"
 for /l %%I in (1,1,3) do set "rule=!rule!!rule!"
 endlocal & set "dashboard_bar_full_text=%bar_full%" & set "dashboard_bar_empty_text=%bar_empty%" & set "dashboard_rule_text=%rule%"
+rem The plain output where the console takes no VT sequences, where it is
+rem asked for, and (2.10.0) where nobody could answer or leave the display:
+rem redirected input, or no timeout.exe to tell (:read_input_state), and no
+rem choice.exe to wait with. :prepare_display has the rest. Decided once, by
+rem the instance the user started.
+if "%display_role%"=="plain" exit /b 0
+if defined display_role (set "dashboard_mode=live" & exit /b 0)
 if not defined console_vt exit /b 0
 if defined EVIDENCE_ROBOCOPY_PLAIN exit /b 0
+if not "%input_state%"=="console" exit /b 0
+if not defined tool_choice exit /b 0
 rem The display lays itself out for the window at every redraw (2.6.0), in
 rem the console's alternate screen, so no size keeps it off: a window
 rem smaller than DASHBOARD_MIN_WINDOW_COLUMNS x _ROWS shows one line saying
@@ -10141,12 +10329,7 @@ endlocal
 exit /b 0
 
 :dashboard_start
-rem Switch the console to its alternate screen (2.6.0: no scrollback to
-rem re-wrap, so the display lays itself out for the window at every
-rem redraw), hide the cursor, and start the watchdog that switches back if
-rem the run dies (:dashboard_watchdog_main, a second instance of this
-rem script started as the display helper is, with Ctrl+C ignored; what a
-rem stop leaves, by kind, is worded here for it). Since 2.8.0 (owner,
+rem The progress display starts. Since 2.8.0 (owner,
 rem 2026-10-24: the display stands in for the console output) this comes
 rem before the header, which then reaches the log alone; MAIN draws the
 rem first frame (:dashboard_redraw) once the header's variables are set:
@@ -10155,17 +10338,6 @@ rem every other stage waiting, the RESULT pending.
 if not "%dashboard_mode%"=="live" exit /b 0
 set "dashboard_active=1"
 set "dashboard_static_columns="
-set "dashboard_stop_state_text=What was copied before the stop is in the destination, unverified: %destination_with_backslash%"
-if "%run_kind%"=="check" set "dashboard_stop_state_text=Nothing in the set was changed."
-if "%run_kind%"=="relocate" set "dashboard_stop_state_text=The set was moved to %relocate_target_path% before the stop and is unverified there."
-set "dashboard_stop_record_text=No run record was written. %dashboard_stop_state_text% The log as far as it got is kept here: %log_staged_path%"
-if "%run_mode%"=="nonforensic" set "dashboard_stop_record_text=%dashboard_stop_state_text% Nothing is kept (no log and no records: /nonforensic); the run's working files in TEMP are removed."
-del "%temp_dashboard_watch_end%" >nul 2>&1
-set "evidence_robocopy_display_watchdog=%temp_path_prefix%"
-set "evidence_robocopy_display_watchdog_script=%script_path%"
-start "" /b "%ComSpec%" /d /v:off /c ""%%evidence_robocopy_display_watchdog_script%%""
-set "evidence_robocopy_display_watchdog="
-set "evidence_robocopy_display_watchdog_script="
 set "dashboard_script_text=%result_script%"
 rem A check or a relocation copies nothing and compares no metadata: its
 rem Copy and Metadata rows read NONE from the first frame (round 14: they
@@ -10183,7 +10355,7 @@ rem record to write, and verifies only when asked: those rows say so from
 rem the first frame.
 if "%run_mode%"=="nonforensic" call :dashboard_set_rows_without_records
 call :dashboard_set_highlights
-<nul set /p "=%escape_character%[?1049h%escape_character%[?25l"
+<nul set /p "=%escape_character%[?25l"
 exit /b 0
 
 :dashboard_set_highlights
@@ -10275,21 +10447,15 @@ exit /b 0
 
 :dashboard_finish_run
 rem The display's last frame (2.8.0; owner, 2026-10-24: the display stands
-rem in for the console output), after the record's write-back: the RESULT
-rem row gets the final verdict (the console block's; a non-forensic run's
-rem the checks'), Record written its row, the lists' headings say how many
-rem lines aren't shown, and a forensic run's closing lines (the seal's
-rem SHA-256 and the log's location, :show_closing_lines) come under the
-rem block (:dashboard_build_closing_lines); the History row's "current"
-rem turns red when the run has failed (the static parts are rebuilt). The
-rem frame stays on the alternate screen through the pause (none with
-rem /nopause), so the analyst reads it there; then the console goes back to
-rem the normal screen, where MAIN prints the result block and the closing
-rem lines (that screen has a scrollback). Before the pause the plain text
-rem of that end goes to temp_dashboard_watch_done for the watchdog: a
-rem Ctrl+C at the pause then shows it on the normal screen rather than
-rem "no run record was written", and the watchdog removes this run's
-rem working files, which the pause would have left in TEMP.
+rem in for the console output), after the record's write-back: the result
+rem block (2.10.0) in place of the progress rows, with the final verdict;
+rem the lists in the rows left, their headings saying how many
+rem lines aren't shown; and a forensic run's closing lines (the seal's
+rem SHA-256 and the log's location, :show_closing_lines). The History row's
+rem "current" turns red when the run has failed (the static parts are
+rem rebuilt). The line at :hand_over_to_display keeps the frame until the
+rem user leaves (not with /nopause), and nothing follows it on the normal
+rem screen: the log has it all.
 if not defined dashboard_active exit /b 0
 set "dashboard_result_text=%result_overall%"
 if "%run_mode%"=="forensic" set "dashboard_result_text=%final_result_overall%"
@@ -10299,41 +10465,82 @@ set "run_history_current_failed="
 if "%dashboard_result_text:~0,4%"=="FAIL" set "run_history_current_failed=1"
 if defined run_history_current_failed set "dashboard_static_columns="
 set "dashboard_final_frame=1"
-set "dashboard_closing_lines=0"
-type nul >"%temp_dashboard_closing%"
-if "%run_mode%"=="forensic" call :dashboard_build_closing_lines
-type nul >"%temp_dashboard_watch_done%"
-set "emit_line_file_path=%temp_dashboard_watch_done%"
+set "dashboard_title_text=%BRAND_NAME% %TOOL_VERSION% - Result (the header and the summary are in the log)"
+if "%run_mode%"=="nonforensic" set "dashboard_title_text=%BRAND_NAME% %TOOL_VERSION% - Result (console only; no log and no records: /nonforensic)"
+rem What /nopause prints once the console is back (:show_display_result).
+type nul >"%display_directory%\result.tmp"
+set "emit_line_file_path=%display_directory%\result.tmp"
 call :write_result_block file
 if "%run_mode%"=="forensic" call :show_closing_lines file
+call :dashboard_write_final_text
+if not defined run_history_current_failed call :dashboard_build_closing_lines
 set "emit_line_file_path="
 call :dashboard_redraw
-if not defined argument_nopause pause
-if not defined argument_nopause set "dashboard_paused=1"
-call :dashboard_leave_screen
+call :save_last_frame
+exit /b 0
+
+:dashboard_write_final_text
+rem (:dashboard_finish_run) The last frame's own text, one line to a row,
+rem cut to the window when it is drawn: the result block into
+rem temp_dashboard_result, a forensic run's closing lines (the seal's
+rem SHA-256, the log's place) into temp_dashboard_closing_raw; and how many
+rem rows of the block are the Hash check's details and how many the rest.
+setlocal
+set "OUTPUT_WIDTH=%DISPLAY_ONE_LINE_WIDTH%"
+type nul >"%temp_dashboard_result%"
+set "emit_line_file_path=%temp_dashboard_result%"
+call :write_result_block file
+type nul >"%temp_dashboard_closing_raw%"
+set "emit_line_file_path=%temp_dashboard_closing_raw%"
+if "%run_mode%"=="forensic" call :show_closing_lines file
+endlocal
+set "dashboard_result_detail_rows=0"
+if defined result_hash_detail_count set "dashboard_result_detail_rows=%result_hash_detail_count%"
+rem (The empty line the block starts with isn't drawn, nor read by FOR.)
+set "dashboard_result_rows=0"
+for /f "usebackq delims=" %%L in ("%temp_dashboard_result%") do set /a "dashboard_result_rows+=1"
+set /a "dashboard_result_rows-=dashboard_result_detail_rows"
+exit /b 0
+
+:save_last_frame
+rem (:dashboard_finish_run, :draw_stopped_run) What a redraw of the last
+rem frame needs, into frame_state.tmp: the variables DISPLAY_SAVED_PREFIXES
+rem names and the environment cells' values, with the run's mode and kind.
+rem Then last_frame.tmp, which makes the line at :hand_over_to_display wait
+rem (never with /nopause).
+if defined argument_nopause exit /b 0
+setlocal EnableDelayedExpansion
+(
+    for %%P in (%DISPLAY_SAVED_PREFIXES%) do set %%P
+    for %%F in (%DASHBOARD_ENVIRONMENT_FIELDS%) do for %%V in (!DASHBOARD_FIELD_%%F_VAR!) do echo(%%V=!%%V!
+    echo(run_mode=!run_mode!
+    echo(msg=!msg!
+    if defined script_check_ran echo(script_check_ran=1
+) >"!display_directory!\frame_state.tmp" 2>nul
+type nul >"!display_directory!\last_frame.tmp"
+endlocal
+exit /b 0
+
+:redraw_last_frame
+rem Reached with goto from MAIN: the instance the line at
+rem :hand_over_to_display starts when the window's size changed at the last
+rem frame. It shows what the run kept (:save_last_frame, the console's
+rem colours included; the code page is still the run's) and decides
+rem nothing: the exit code is in exit_code.tmp by now.
+for /f "usebackq tokens=1* delims==" %%A in ("%display_directory%\frame_state.tmp") do set "%%A=%%B"
+if defined display_stopped_frame (call :draw_stopped_frame) else call :dashboard_redraw
 exit /b 0
 
 :dashboard_build_closing_lines
-rem (:dashboard_finish_run) A forensic run's closing lines for the last
-rem frame: a blank line, then :show_closing_lines' lines, written plain
-rem into temp_dashboard_closing_raw and taken over into
-rem temp_dashboard_closing erased-and-written and cut to the window's
-rem width (:dashboard_keep_static_line, with the width read for this
-rem frame); their count into dashboard_closing_lines, which the layout
-rem takes from the lists' rows.
-type nul >"%temp_dashboard_closing_raw%"
-set "emit_line_file_path=%temp_dashboard_closing_raw%"
-call :show_closing_lines file
-set "emit_line_file_path="
-set "dashboard_closing_columns=%console_window_columns%"
-if "%dashboard_closing_columns%"=="unknown" set "dashboard_closing_columns=80"
-set /a "dashboard_line_room_static=dashboard_closing_columns - 1, dashboard_cut_length_static=dashboard_closing_columns - 4"
+rem Caller's scope (:dashboard_build_static, for the last frame): a forensic
+rem run's closing lines (temp_dashboard_closing_raw,
+rem :dashboard_write_final_text) taken over into temp_dashboard_closing
+rem erased-and-written and cut to the window's width
+rem (:dashboard_keep_static_line); their count into dashboard_closing_lines.
 set "dashboard_static_file=%temp_dashboard_closing%"
 type nul >"%dashboard_static_file%"
 setlocal DisableDelayedExpansion
 set "dashboard_static_lines=0"
-set "dashboard_static_line="
-call :dashboard_keep_static_line
 for /f "usebackq delims=" %%L in ("%temp_dashboard_closing_raw%") do (
     set "dashboard_static_line=%%L"
     call :dashboard_keep_static_line
@@ -10342,19 +10549,8 @@ endlocal & set "dashboard_closing_lines=%dashboard_static_lines%"
 exit /b 0
 
 :dashboard_stop
-rem Stop the display where the run stops early (:abort): the console goes
-rem back to the normal screen and the output continues after the header.
-if not defined dashboard_active exit /b 0
-call :dashboard_leave_screen
-exit /b 0
-
-:dashboard_leave_screen
-rem Mark the display's normal end for the watchdog, show the cursor and
-rem switch the console back to the normal screen, where the earlier output
-rem is as it was (the switch back needs nothing more after a resize:
-rem workshop, 2026-10-20).
-> "%temp_dashboard_watch_end%" echo ended
-<nul set /p "=%escape_character%[?25h%escape_character%[?1049l"
+rem Stop the progress display where the run stops early (:abort): the run's
+rem last frame is :draw_stopped_run's.
 set "dashboard_active="
 exit /b 0
 
@@ -10514,10 +10710,20 @@ if defined dashboard_show_banner for /l %%N in (1,1,%banner_line_count%) do echo
 if defined dashboard_show_banner echo(!dashboard_erase!
 if defined dashboard_show_environment type "!temp_dashboard_environment!"
 if defined dashboard_show_header_sections type "!temp_dashboard_header_sections!"
-echo(!dashboard_erase!!dashboard_rule!
+if not defined dashboard_final_frame echo(!dashboard_erase!!dashboard_rule!
 set "dashboard_line=!dashboard_title_text!"
 if not "!dashboard_line:~%dashboard_line_room%!"=="" set "dashboard_line=!dashboard_line:~0,%dashboard_cut_length%!..."
 echo(!dashboard_erase!!dashboard_line!
+rem The last frame (2.10.0): the result block where the progress was, then
+rem the lists if they fit, the closing lines, and how to leave.
+if defined dashboard_final_frame (
+    call :dashboard_draw_result_block
+    if not defined dashboard_lists_hidden call :dashboard_draw_lists
+    if defined dashboard_closing_spaced echo(!dashboard_erase!
+    if !dashboard_closing_lines! gtr 0 type "!temp_dashboard_closing!"
+    if not defined argument_nopause echo(!dashboard_erase!!display_leave_text!
+    goto dashboard_draw_screen_end
+)
 for %%S in (%DASHBOARD_STAGES%) do (
     set "dashboard_stage_text=!dashboard_%%S_text!"
     if defined dashboard_%%S_bar call :dashboard_bar_text !dashboard_%%S_done_var! !dashboard_%%S_total_var! dashboard_%%S_started dashboard_stage_text
@@ -10546,12 +10752,33 @@ for %%S in (%DASHBOARD_STAGES%) do (
 echo(!dashboard_erase!
 call :dashboard_draw_lists
 echo(!dashboard_erase!!dashboard_rule!
-if !dashboard_closing_lines! gtr 0 type "!temp_dashboard_closing!"
 :dashboard_draw_screen_end
 <nul set /p "=!escape_character![J"
 endlocal
 endlocal & set "dashboard_last_redraw=%dashboard_redraw_clock%" & set "dashboard_tick_count=0" & set "dashboard_tick_content_units=0"
 exit /b 0
+
+:dashboard_draw_result_block
+rem (:dashboard_draw_screen) The result block's lines
+rem (temp_dashboard_result), each taken with delayed expansion off, so a "!"
+rem in one stays: the empty first one left out, the Hash details only when
+rem the layout has the rows (they start where a row's value does), the rules
+rem as wide as the window, the others cut to the row and their status
+rem coloured as the plain output's block colours it.
+setlocal DisableDelayedExpansion
+for /f "usebackq skip=1 delims=" %%L in ("%temp_dashboard_result%") do (
+    set "dashboard_line=%%L"
+    setlocal EnableDelayedExpansion
+    set "dashboard_line_start=!dashboard_line:~0,6!"
+    if "!dashboard_line_start!"=="======" set "dashboard_line=!dashboard_rule:-==!"
+    if not "!dashboard_line:~%dashboard_line_room%!"=="" set "dashboard_line=!dashboard_line:~0,%dashboard_cut_length%!..."
+    if defined console_colour if "!dashboard_line_start!"=="    |-" call :colour_for_console dashboard_line
+    if defined console_colour if "!dashboard_line_start!"=="  RESU" call :colour_for_console dashboard_line
+    if "!dashboard_line_start!"=="    | " if not defined dashboard_show_result_details set "dashboard_line="
+    if defined dashboard_line echo(!dashboard_erase!!dashboard_line!
+    endlocal
+)
+endlocal & exit /b 0
 
 :dashboard_draw_lists
 rem (:dashboard_draw_screen, delayed expansion on) The Failures and Warnings
@@ -10628,13 +10855,13 @@ exit /b 0
 rem (:dashboard_draw_lists) A list's heading into dashboard_list_heading:
 rem "  Failures: n", and when fewer lines are shown than the list holds
 rem (2.8.0; the owner: the rest is in the log), ", the last m shown (all
-rem in the log)" or, for a non-forensic run, "(all in the summary that
-rem follows)" (dashboard_lists_rest_text); ", none shown (...)" when
-rem the last frame's closing lines leave the list no row (round 14.10
-rem at 80 x 24). Counts only.
+rem in the log)" or, for a non-forensic run, which keeps them nowhere, no
+rem more than ", the last m shown" (dashboard_lists_rest_text); ", none
+rem shown" when the list has no row (round 14.10 at 80 x 24). Counts only.
 set "dashboard_list_heading=  %~1: !%~2!"
-if !%~3! lss !%~2! set "dashboard_list_heading=  %~1: !%~2!, the last !%~3! shown (!dashboard_lists_rest_text!)"
-if !%~3! equ 0 if !%~2! gtr 0 set "dashboard_list_heading=  %~1: !%~2!, none shown (!dashboard_lists_rest_text!)"
+if !%~3! lss !%~2! set "dashboard_list_heading=  %~1: !%~2!, the last !%~3! shown"
+if !%~3! equ 0 if !%~2! gtr 0 set "dashboard_list_heading=  %~1: !%~2!, none shown"
+if !%~3! lss !%~2! if defined dashboard_lists_rest_text set "dashboard_list_heading=!dashboard_list_heading! (!dashboard_lists_rest_text!)"
 exit /b 0
 
 :dashboard_echo_list_line
@@ -10719,8 +10946,8 @@ rem dashboard_list_column_width and _cut (the left column) and
 rem dashboard_list_right_width and _cut (the right column, one column
 rem shorter at an odd width, so a row is never the window's full width:
 rem round 14) (from DASHBOARD_LISTS_SIDE_BY_SIDE_MIN_COLUMNS),
-rem dashboard_list_rows (less the last frame's closing lines,
-rem dashboard_closing_lines, which come under the block: 2.8.0),
+rem dashboard_list_rows (the last frame's block and closing lines are taken
+rem off first: :dashboard_layout_result),
 rem dashboard_show_header_sections, dashboard_show_environment, and
 rem dashboard_banner_possible with dashboard_rows_spare (2.9.4: the
 rem banner's art, :show_banner, may go at the top once the environment
@@ -10742,6 +10969,7 @@ rem The notice fits 80 columns (round 14.10: at the width it names, the
 rem console split a longer one mid-word).
 if %dashboard_window_rows% lss %DASHBOARD_MIN_WINDOW_ROWS% set "dashboard_small_text=The window is %dashboard_window_columns% x %dashboard_window_rows%; the live display needs %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS% (the run goes on)."
 if %dashboard_window_columns% lss %DASHBOARD_MIN_WINDOW_COLUMNS% set "dashboard_small_text=The window is %dashboard_window_columns% x %dashboard_window_rows%; the live display needs %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS% (the run goes on)."
+if defined dashboard_small_text if defined dashboard_final_frame set "dashboard_small_text=The run is over: %dashboard_result_text%. The window is %dashboard_window_columns% x %dashboard_window_rows%; the result needs %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS%. Press q or Ctrl+C to leave."
 if defined dashboard_small_text exit /b 0
 set /a "dashboard_bar_columns=dashboard_line_room - (OUTPUT_WIDTH - DASHBOARD_BAR_WIDTH)"
 set "dashboard_rule=%dashboard_rule_text%"
@@ -10755,7 +10983,8 @@ if %dashboard_window_columns% geq %DASHBOARD_LISTS_SIDE_BY_SIDE_MIN_COLUMNS% (
     set /a "dashboard_list_column_width=(dashboard_window_columns - 1) / 2, dashboard_list_column_cut=(dashboard_window_columns - 1) / 2 - 3"
     set /a "dashboard_list_right_width=dashboard_window_columns - 2 - (dashboard_window_columns - 1) / 2, dashboard_list_right_cut=dashboard_window_columns - 5 - (dashboard_window_columns - 1) / 2"
 )
-set /a "dashboard_rows_free=dashboard_window_rows - 1 - DASHBOARD_BLOCK_FIXED_LINES - dashboard_list_heading_rows - dashboard_closing_lines"
+set /a "dashboard_rows_free=dashboard_window_rows - 1 - DASHBOARD_BLOCK_FIXED_LINES - dashboard_list_heading_rows"
+if defined dashboard_final_frame call :dashboard_layout_result
 if %dashboard_rows_free% lss 0 set "dashboard_rows_free=0"
 set "dashboard_list_rows=%dashboard_rows_free%"
 if %dashboard_list_rows% gtr %DASHBOARD_LIST_ROWS_MIN% set "dashboard_list_rows=%DASHBOARD_LIST_ROWS_MIN%"
@@ -10772,6 +11001,24 @@ set /a "dashboard_list_rows+=dashboard_rows_free, dashboard_rows_free=0"
 if %dashboard_list_rows% gtr %DASHBOARD_LIST_ROWS_MAX% set /a "dashboard_rows_free=dashboard_list_rows - DASHBOARD_LIST_ROWS_MAX, dashboard_list_rows=DASHBOARD_LIST_ROWS_MAX"
 set "dashboard_rows_spare=%dashboard_rows_free%"
 if defined dashboard_show_environment set "dashboard_banner_possible=1"
+exit /b 0
+
+:dashboard_layout_result
+rem Caller's scope (:dashboard_layout): the last frame's rows (2.10.0). The
+rem result block, the closing lines, the title above and the leaving line
+rem below are always there; then, as rows are left, the Hash check's
+rem details, an empty line above the closing lines, and the lists with their
+rem headings (dashboard_lists_hidden when not even one line of them fits:
+rem the block's counts stand). dashboard_rows_free: what is left for the
+rem lists and the parts above.
+set "dashboard_show_result_details="
+set "dashboard_closing_spaced="
+set "dashboard_lists_hidden="
+set /a "dashboard_rows_free=dashboard_window_rows - 3 - dashboard_result_rows - dashboard_closing_lines"
+if %dashboard_rows_free% geq %dashboard_result_detail_rows% set /a "dashboard_show_result_details=1, dashboard_rows_free-=dashboard_result_detail_rows"
+if %dashboard_rows_free% geq 1 set /a "dashboard_closing_spaced=1, dashboard_rows_free-=1"
+if %dashboard_rows_free% leq %dashboard_list_heading_rows% set "dashboard_lists_hidden=1"
+if not defined dashboard_lists_hidden set /a "dashboard_rows_free-=dashboard_list_heading_rows"
 exit /b 0
 
 :dashboard_build_static
@@ -10792,6 +11039,7 @@ set "dashboard_environment_lines=0"
 set "dashboard_header_sections_lines=0"
 call :dashboard_build_environment
 call :dashboard_build_header_sections
+if defined dashboard_final_frame call :dashboard_build_closing_lines
 exit /b 0
 
 :dashboard_build_environment
@@ -11075,99 +11323,6 @@ set "update_check_curl_exit=%errorlevel%"
 >"%temp_update_check_done%" echo %update_check_curl_exit%
 exit /b 0
 
-:dashboard_watchdog_main
-rem The display watchdog (MAIN: entered when evidence_robocopy_display_watchdog
-rem holds this run's temporary path, set by :dashboard_start for the
-rem moment it starts this second instance with "start /b", which has
-rem Ctrl+C ignored). It waits for the watch lock the run holds open on
-rem handle 8 around its work under the display (:run_verified_work), then
-rem tests it every second (the display helper's test); when the lock opens
-rem without the end marker :dashboard_leave_screen wrote, the run died in
-rem the alternate screen (Ctrl+C answered with Y, a crash): it switches the
-rem console back to the normal screen with the cursor shown, restores the
-rem code page and says what the stop left (dashboard_stop_state_text, by
-rem kind: the files copied so far, unverified; nothing changed in a checked
-rem set; a moved set unverified at its new place) and what is kept
-rem (dashboard_stop_record_text: a forensic run's log in TEMP; a
-rem non-forensic run keeps nothing, and its working files are removed
-rem here; a run stopped at its closing pause had finished, so its
-rem working files are removed here too, as after any completed run:
-rem round 14.10). Batch can't trap Ctrl+C; this needs no trap (workshop,
-rem 2026-10-20). A killed process tree takes the watchdog with it: the
-rem console then stays in the alternate screen until the window is closed
-rem or the script runs again (a stated limitation). It writes nothing
-rem else: no log (log_ready is cleared here, so :show can't reach it), no
-rem record. By host (2.7.0, owner 2026-10-21, rounds 14.1-14.2): in
-rem Windows Terminal (WT_SESSION is set in its tabs) the console goes back
-rem to the normal screen, where the header is, and cmd's prompt works on;
-rem the classic console (conhost) destroys the alternate screen on the
-rem switch back while cmd's prompt read is pending there, and the window
-rem then closed at the first key pressed (round 14.2: d2 and d5 closed, d4
-rem kept it), so without WT_SESSION the console stays on the display's
-rem screen, the cursor shown, and the [WARN] says where the header is (it
-rem comes back when a run with the display next ends in that window). A
-rem conhost started from a Windows Terminal tab inherits WT_SESSION and
-rem gets the switch back (2.6.0's behaviour); either way the [WARN] is
-rem shown and the code page restored. A script Windows opens in Windows
-rem Terminal as the default terminal has no WT_SESSION (round 14.5): it
-rem stays on the display's screen there too (the window is kept), so the
-rem [WARN] for that branch names no console.
-set "dashboard_active="
-set "log_ready="
-set "dashboard_watch_waits=0"
-:dashboard_watchdog_wait
-"%tool_ping%" -n 2 127.0.0.1 >nul
-set /a "dashboard_watch_waits+=1"
-if exist "%temp_dashboard_watch_lock%" goto dashboard_watchdog_loop
-if %dashboard_watch_waits% gtr %DASHBOARD_HELPER_WAIT_SECONDS% exit /b 0
-goto dashboard_watchdog_wait
-:dashboard_watchdog_loop
-"%tool_ping%" -n 2 127.0.0.1 >nul
-if not exist "%temp_dashboard_watch_lock%" exit /b 0
-((call ) 8>>"%temp_dashboard_watch_lock%") 2>nul || goto dashboard_watchdog_loop
-if exist "%temp_dashboard_watch_end%" exit /b 0
-if defined WT_SESSION (
-    <nul set /p "=%escape_character%[?25h%escape_character%[?1049l"
-    set "dashboard_stop_screen_text=The display was closed; the output before it is above."
-) else (
-    <nul set /p "=%escape_character%[?25h"
-    set "dashboard_stop_screen_text=The display's last screen is left above; the output before it is on the normal screen, which comes back when a run with the live display next ends in this window. The prompt above this warning takes commands."
-)
-set "msg=" & call :show msg
-set "msg=[WARN] The run stopped while its live display was on. %dashboard_stop_screen_text% %dashboard_stop_record_text%"
-rem A stop at the closing pause (2.8.0): the run had finished and written
-rem the plain text of its display's end (:dashboard_finish_run), which is
-rem shown here instead, so the result and the seal are on the normal
-rem screen as they would have been.
-if exist "%temp_dashboard_watch_done%" set "msg=[WARN] The run was stopped at its closing pause, after it had finished (its working files in TEMP are removed). %dashboard_stop_screen_text% What its display showed last:"
-call :show msg
-if exist "%temp_dashboard_watch_done%" type "%temp_dashboard_watch_done%"
-call :restore_console_code_page
-rem A run stopped at its closing pause had finished: nothing of it is in
-rem flight, so its working files go as a completed run's do (a staging
-rem directory still holding a record that couldn't be written back
-rem stays: :cleanup_temp removes only empty ones). Any other stop of a
-rem non-forensic run waits for robocopy to let go of its output first.
-if exist "%temp_dashboard_watch_done%" (
-    call :cleanup_temp
-) else if "%run_mode%"=="nonforensic" call :dashboard_remove_plain_working_files
-exit /b 0
-
-:dashboard_remove_plain_working_files
-rem (:dashboard_watchdog_main) A non-forensic run keeps nothing: its
-rem working files in TEMP (the robocopy output the display read, the hash
-rem records of a verification) are removed once robocopy, which finishes
-rem the files in flight after the Ctrl+C, has let go of its output file:
-rem tried every second for DASHBOARD_HELPER_WAIT_SECONDS at most.
-set "dashboard_remove_waits=0"
-:dashboard_remove_plain_working_files_wait
-"%tool_ping%" -n 2 127.0.0.1 >nul
-call :cleanup_temp
-if not exist "%temp_robocopy_unicode_output%" exit /b 0
-set /a "dashboard_remove_waits+=1"
-if %dashboard_remove_waits% lss %DASHBOARD_HELPER_WAIT_SECONDS% goto dashboard_remove_plain_working_files_wait
-exit /b 0
-
 :dashboard_read_lists
 rem Caller's scope (:dashboard_draw_screen, delayed expansion off): the
 rem counts and the last DASHBOARD_LIST_ROWS_MAX lines of the summary's
@@ -11260,6 +11415,445 @@ set /a "dashboard_list_index+=1"
 for /l %%N in (1,1,%DASHBOARD_LIST_ROWS_MAX%) do if "%dashboard_list_index%"=="%%N" set "dashboard_%~1_line_%%N=%dashboard_list_line%"
 exit /b 0
 
+rem -- The display's hand-over -------------------------------------------------
+
+:prepare_display
+rem Caller's scope (MAIN, the instance the user started): what the line at
+rem :hand_over_to_display needs. display_first_role, work for the display or
+rem plain for the plain output at a console (with the display off, or its
+rem output redirected). display_run, this run's number, and
+rem display_directory, its own directory in TEMP, made here: MKDIR fails on
+rem one that exists, so nothing in it is another run's. update_arguments,
+rem original_code_page and the first frame. started_at_prompt says whether
+rem the plain output needs a wait at its end: the next instance's cmd has
+rem /c on its command line whatever this one's has. Exit 1, and this
+rem instance runs on in the plain output,
+rem without a temporary directory, with input that isn't a console's, or
+rem with paths the line can't carry: cmd reads at most 8,191 characters of
+rem one.
+set "display_first_role=plain"
+if "%dashboard_mode%"=="live" set "display_first_role=work"
+set "dashboard_mode=off"
+if not "%input_state%"=="console" exit /b 1
+set "started_at_prompt="
+call :is_open_command_prompt && set "started_at_prompt=1"
+call :compose_update_arguments
+set display_paths_text="%script_path%"%update_arguments%
+set "display_paths_text=%display_paths_text:"=%"
+if not "%display_paths_text:~3000%"=="" exit /b 1
+call :choose_temp_dir || exit /b 1
+call :make_display_directory || exit /b 1
+rem Read once: after /update the console is already on 65001.
+if not defined original_code_page call :read_console_code_page original_code_page
+if "%display_first_role%"=="work" call :output_is_console || set "display_first_role=plain"
+if "%display_first_role%"=="work" call :write_display_opening
+(>"%display_directory%\run.tmp" echo %display_run%) 2>nul && exit /b 0
+rd /s /q "%display_directory%" >nul 2>&1
+set "display_directory="
+exit /b 1
+
+:prepare_display_after_update
+rem Caller's scope (MAIN, /update with nothing replaced): this instance's
+rem working files go, its answer from github.com is handed on so the run
+rem asks once (:start_latest_release_check), then :prepare_display. Exit 1,
+rem and the plain output goes on, as there.
+call :prepare_display || exit /b 1
+if defined latest_release_curl_exit if exist "%temp_update_check%" (
+    copy /y "%temp_update_check%" "%display_directory%\latest_release.tmp" >nul 2>&1
+    >"%display_directory%\latest_release.tmp.done" echo %latest_release_curl_exit%
+)
+set "kept_display_directory=%display_directory%"
+set "display_directory="
+call :cleanup_temp
+set "display_directory=%kept_display_directory%"
+exit /b 0
+
+:make_display_directory
+rem Caller's scope (:prepare_display). display_run is twelve digits.
+set /a "display_run_first=%RANDOM% + 100000, display_run_second=%RANDOM% + 100000"
+set "display_run=%display_run_first%%display_run_second%"
+set "display_directory=%temp_dir%\%TOOL_NAME%_display_%display_run%"
+mkdir "%display_directory%" >nul 2>&1 && exit /b 0
+set "display_directory="
+exit /b 1
+
+:output_is_console
+rem Exit 0 if the output goes to a console, 1 if it is redirected (a file, a
+rem pipe, nul) or can't be told. No program's exit code tells it, but
+rem TIMEOUT given the output as its input refuses it as redirected input,
+rem in the same words as nul; a console's output handle it refuses in others
+rem (workshop fullscreen-2). Only whether the two differ is read, whatever
+rem the language.
+"%tool_timeout%" /t 0 <&1 >nul 2>"%display_directory%\output_as_input.tmp"
+"%tool_timeout%" /t 0 <nul >nul 2>"%display_directory%\nul_as_input.tmp"
+"%tool_fc%" /b "%display_directory%\output_as_input.tmp" "%display_directory%\nul_as_input.tmp" >nul 2>&1
+if "%errorlevel%"=="1" exit /b 0
+exit /b 1
+
+:write_display_opening
+rem (:prepare_display) The first frame, opening.tmp, typed by the line at
+rem :hand_over_to_display: the alternate screen, the cursor off, then the
+rem art (none with /nopause), the project and version, and the tip.
+set "temp_dashboard_size=%display_directory%\window.tmp"
+call :dashboard_read_window_size
+set "display_opening_state=Starting ..."
+setlocal EnableDelayedExpansion
+set /a "display_line_room=console_window_columns - 1, display_cut_length=console_window_columns - 4"
+(
+    <nul set /p "=!escape_character![?1049h!escape_character![?25l!escape_character![H"
+    if not defined argument_nopause for /l %%N in (1,1,%banner_line_count%) do call :echo_display_line banner_line_%%N
+    if not defined argument_nopause call :echo_display_line
+    call :echo_display_line display_heading
+    call :echo_display_line
+    call :echo_display_line display_opening_state
+    call :echo_display_line
+    call :echo_display_line display_tip
+) >"!display_directory!\opening.tmp" 2>nul
+endlocal
+exit /b 0
+
+:echo_display_line  [textVar]
+rem One line of a frame: cut to the window with "..." (display_line_room; a
+rem rule without the dots),
+rem its status words coloured (:colour_for_console). Without textVar an
+rem empty line.
+setlocal EnableDelayedExpansion
+set "display_line="
+if not "%~1"=="" set "display_line=!%~1!"
+if not defined display_line (echo(& endlocal & exit /b 0)
+if "!display_line:~0,9!"=="---------" set "display_line=!display_line:~0,%display_line_room%!"
+if "!display_line:~0,9!"=="=========" set "display_line=!display_line:~0,%display_line_room%!"
+if not "!display_line:~%display_line_room%!"=="" set "display_line=!display_line:~0,%display_cut_length%!..."
+if defined console_colour call :colour_for_console display_line
+echo(!display_line!
+endlocal & exit /b 0
+
+:note_answer  answerVar  [how]
+rem Caller's scope, delayed expansion off; nothing without the display. The
+rem question in hand (question_text) and its answer, for the frames' list of
+rem answers: display_answer_<n>, display_answer_question_<n>,
+rem display_answer_count. how says where it came from when nobody typed it.
+rem The answer holds no quotes.
+if not defined display_open exit /b 0
+call :forget_answer
+call :copy_variable %~1 noted_answer
+set /a "display_answer_count+=1"
+set "display_answer_question_%display_answer_count%=%question_text%"
+set "noted_separator=:"
+if "%question_text:~-1%"=="?" set "noted_separator="
+set "noted_how="
+if not "%~2"=="" set "noted_how= (%~2)"
+set "display_answer_%display_answer_count%=  %question_text%%noted_separator% %noted_answer%%noted_how%"
+exit /b 0
+
+:note_choice  number  [how]
+rem (:ask_choice) :note_answer for a numbered choice, by the text of its line
+rem ("  1. Continue ...") rather than its number, which says nothing once
+rem the choices are gone.
+if not defined display_open exit /b 0
+setlocal EnableDelayedExpansion
+for /l %%N in (1,1,%question_line_count%) do if "!question_line_%%N:~2,2!"=="%~1." set "choice_text=!question_line_%%N:~2!"
+endlocal & set "noted_choice=%choice_text%"
+call :note_answer noted_choice "%~2"
+exit /b 0
+
+:forget_answer
+rem Caller's scope. A question asked again (an answer refused, another
+rem destination wanted): its last answer goes from the list, with those
+rem given after it.
+setlocal EnableDelayedExpansion
+set "answers_kept=%display_answer_count%"
+for /l %%N in (%display_answer_count%,-1,1) do if "!display_answer_question_%%N!"=="!question_text!" set /a "answers_kept=%%N - 1"
+endlocal & set "display_answer_count=%answers_kept%"
+exit /b 0
+
+:draw_question
+rem Reached with goto from :write_question, in its caller's scope: the
+rem question's frame, drawn whole: the answers so far, then the question's
+rem lines with the refusal of the last answer last, the cursor left on the
+rem row below for the "> ", and the tip under that.
+call :forget_answer
+call :start_display_text
+setlocal
+set "OUTPUT_WIDTH=%display_text_width%"
+set "emit_line_file_path=%display_text_path%"
+call :emit_line RULE_LIGHT file
+call :emit_free_text question_heading file
+for /l %%N in (1,1,%question_line_count%) do call :emit_free_text question_line_%%N file
+if defined question_refusal call :emit_free_text question_refusal file
+endlocal
+call :draw_display_frame %DISPLAY_ROWS_BELOW_QUESTION%
+<nul set /p "=%escape_character%7"
+echo(
+echo(
+call :echo_display_line display_tip
+<nul set /p "=%escape_character%8%escape_character%[?25h"
+exit /b 0
+
+:show_check  text
+rem MAIN, between the last answer and the copy; nothing without the display:
+rem the answers, and one line naming the check that runs. The first call
+rem draws the frame and keeps the line's place, the others rewrite the line.
+if not defined display_open exit /b 0
+set "display_check_text=%~1"
+if defined display_check_shown goto show_check_line
+set "display_check_shown=1"
+call :start_display_text
+>"%display_text_path%" echo %RULE_LIGHT%
+call :draw_display_frame %DISPLAY_ROWS_BELOW_QUESTION%
+<nul set /p "=%escape_character%7"
+:show_check_line
+<nul set /p "=%escape_character%8%escape_character%[J"
+call :echo_display_line display_check_text
+echo(
+call :echo_display_line display_tip
+exit /b 0
+
+:draw_stopped_run
+rem Caller's scope (:abort, inside the display): the STOPPED block as the
+rem run's last frame, under the refusal it points to ("see above") when
+rem there is one, with the log's place; it waits for q
+rem (:hand_over_to_display). The same lines at the plain output's width go
+rem into result.tmp, which /nopause prints once the console is back
+rem (:show_display_result).
+set "stopped_text_path=%display_directory%\result.tmp"
+set "stopped_text_width=%OUTPUT_WIDTH%"
+call :write_stopped_text
+set "display_stopped_frame=1"
+set "display_answer_count=0"
+call :draw_stopped_frame
+call :save_last_frame
+exit /b 0
+
+:draw_stopped_frame
+rem (:draw_stopped_run, and :redraw_last_frame after a resize) The frame,
+rem laid out for the window.
+call :start_display_text
+set "stopped_text_path=%display_text_path%"
+set "stopped_text_width=%display_text_width%"
+call :write_stopped_text
+call :draw_display_frame 2
+echo(
+call :echo_display_line display_leave_text
+exit /b 0
+
+:write_stopped_text
+rem (:draw_stopped_run) The lines into stopped_text_path, within
+rem stopped_text_width.
+type nul >"%stopped_text_path%"
+setlocal
+set "OUTPUT_WIDTH=%stopped_text_width%"
+set "emit_line_file_path=%stopped_text_path%"
+if defined question_refusal call :emit_free_text question_refusal file
+call :write_stopped_block file
+if defined log_ready call :emit_free_text msg file
+endlocal
+exit /b 0
+
+:start_display_text
+rem Caller's scope: a frame's own lines, laid out for the window:
+rem display_text_path, emptied; display_text_width, OUTPUT_WIDTH or the
+rem window's width less one; display_line_room, what a line may hold, and
+rem display_cut_length, where a longer one is cut before its "...".
+set "display_text_path=%display_directory%\frame.tmp"
+type nul >"%display_text_path%"
+set "temp_dashboard_size=%display_directory%\dashboard_size.tmp"
+call :dashboard_read_window_size
+set "display_window_rows=%console_window_rows%"
+set "display_window_columns=%console_window_columns%"
+set /a "display_line_room=display_window_columns - 1, display_cut_length=display_window_columns - 4"
+set "display_text_width=%OUTPUT_WIDTH%"
+if %display_line_room% lss %OUTPUT_WIDTH% set "display_text_width=%display_line_room%"
+exit /b 0
+
+:draw_display_frame  rowsBelow
+rem The screen cleared and drawn from the top: the project and version, the
+rem elevation notice, the answers so far, then display_text_path's lines,
+rem with rowsBelow rows kept under them. What doesn't fit goes in this
+rem order: the art (never with /nopause), the notice, the empty lines, the
+rem oldest answers.
+setlocal DisableDelayedExpansion
+set "frame_text_rows=0"
+for /f "usebackq delims=" %%L in ("%display_text_path%") do set /a "frame_text_rows+=1"
+set /a "frame_rows_free=display_window_rows - 2 - frame_text_rows - %~1"
+if %frame_rows_free% lss 0 set "frame_rows_free=0"
+set "frame_answers=%display_answer_count%"
+if %frame_answers% gtr %frame_rows_free% set "frame_answers=%frame_rows_free%"
+set /a "frame_rows_free-=frame_answers, frame_first_answer=display_answer_count - frame_answers + 1"
+set "frame_spaced="
+if %frame_rows_free% geq 2 set /a "frame_rows_free-=2, frame_spaced=1"
+set "frame_notice="
+if defined display_notice if %frame_rows_free% geq 1 set /a "frame_rows_free-=1, frame_notice=1"
+<nul set /p "=%escape_character%[?25l%escape_character%[H%escape_character%[J"
+if not defined argument_nopause if %display_window_columns% geq 80 if %frame_rows_free% geq %dashboard_banner_rows% call :write_banner_art
+call :echo_display_line display_heading
+if defined frame_notice call :echo_display_line display_notice
+if defined frame_spaced echo(
+for /l %%N in (%frame_first_answer%,1,%display_answer_count%) do call :echo_display_line display_answer_%%N
+if defined frame_spaced if not "%frame_answers%"=="0" echo(
+for /f "usebackq delims=" %%L in ("%display_text_path%") do (
+    set "frame_line=%%L"
+    call :echo_display_line frame_line
+)
+endlocal & exit /b 0
+
+:save_display_state  phase
+rem What :finish_display_run can say of a run that was stopped: how far it
+rem had got (checks, working, recording) and the paths
+rem named then, into state.tmp, replaced whole. Nothing without the display.
+if not defined display_directory exit /b 0
+set "display_state_phase=%~1"
+set "display_state_run_kind=%run_kind%"
+set "display_state_run_name=%temp_run_name%"
+set "display_state_stamp=%run_utc_stamp%"
+set "display_state_destination=%destination_with_backslash%"
+set "display_state_moved_from=%relocate_from_path%"
+set "display_state_moved_to=%relocate_target_path%"
+(set display_state_ >"%display_directory%\state_new.tmp") 2>nul
+move /y "%display_directory%\state_new.tmp" "%display_directory%\state.tmp" >nul 2>&1
+exit /b 0
+
+:write_display_exit_code
+rem (:end_run) This run's number and exit_code into exit_code.tmp,
+rem read back as the line's judge reads it. One that isn't whole is removed,
+rem so that the run ends with 1.
+(>"%display_directory%\exit_code.tmp" echo %display_run% %exit_code%) 2>nul
+call :read_display_exit_code
+if "%display_exit_code%"=="%exit_code%" exit /b 0
+del /f /q "%display_directory%\exit_code.tmp" >nul 2>&1
+exit /b 1
+
+:read_display_exit_code
+rem display_exit_code: what exit_code.tmp hands on, by the judge's own test
+rem (:hand_over_to_display); undefined when that is nothing.
+set "display_exit_code="
+for %%F in ("%display_directory%\exit_code.tmp") do if "%%~zF"=="16" for %%C in (1 2 0) do "%tool_findstr%" /x /l /c:"%display_run% %%C" "%display_directory%\exit_code.tmp" >nul 2>&1 && set "display_exit_code=%%C"
+exit /b 0
+
+:finish_display_run
+rem Reached with goto from MAIN: the instance the line at
+rem :hand_over_to_display starts once the console is back. A run that ended
+rem by itself needs nothing more, but in the display with /nopause its
+rem result, which nobody has seen on a last frame.
+rem For any other: this run's files in TEMP go,
+rem named from what the run wrote down (its own prefix, whole), and a
+rem STOPPED block says what is known. The exit code isn't this instance's:
+rem the line judges it.
+if exist "%display_directory%\*_update_check_*.tmp" for /l %%W in (1,1,%UPDATE_CHECK_WAIT_SECONDS%) do if not exist "%display_directory%\*_update_check_*.done" "%tool_ping%" -n 2 127.0.0.1 >nul
+call :display_run_is_complete && exit /b 0
+call :switch_console_to_utf8
+if not defined display_exit_code goto finish_display_run_stopped
+call :show_display_result
+exit /b 0
+:finish_display_run_stopped
+call :init_listing_file
+call :read_display_state
+call :remove_stopped_run_files
+call :write_stopped_display_block
+exit /b 0
+
+:display_run_is_complete  [early]
+rem (finish: MAIN, :finish_display_run) Exit 0 when the run ended by itself
+rem and has shown its result, on its last frame or in the plain output;
+rem early: and no update check is still writing into its directory
+rem (:finish_display_run waits for it). Sets display_exit_code.
+call :resolve_system_tool findstr
+call :read_display_exit_code
+if not defined display_exit_code exit /b 1
+if "%~1"=="early" if exist "%display_directory%\*_update_check_*.tmp" if not exist "%display_directory%\*_update_check_*.done" exit /b 1
+if exist "%display_directory%\last_frame.tmp" exit /b 0
+if not exist "%display_directory%\opening.tmp" exit /b 0
+exit /b 1
+
+:show_display_result
+rem (:finish_display_run) result.tmp, the result block and closing lines as
+rem the run wrote them for the normal screen, with the console's colours.
+"%tool_findstr%" /n "^" "%display_directory%\result.tmp" >"%display_directory%\result_numbered.tmp" 2>nul
+for /f "usebackq delims=" %%L in ("%display_directory%\result_numbered.tmp") do (
+    set "display_result_line=%%L"
+    call :show_display_result_line
+)
+exit /b 0
+
+:show_display_result_line
+rem (:show_display_result) One line, without the number that kept it.
+setlocal EnableDelayedExpansion
+set "display_result_line=!display_result_line:*:=!"
+call :emit_line display_result_line console
+endlocal & exit /b 0
+
+:read_display_state
+rem Caller's scope (:finish_display_run): state.tmp's values, each only into
+rem the variable of its own name.
+for %%N in (phase run_kind run_name stamp destination moved_from moved_to) do set "display_state_%%N="
+if exist "%display_directory%\state.tmp" for /f "usebackq tokens=1,* delims==" %%A in ("%display_directory%\state.tmp") do for %%N in (phase run_kind run_name stamp destination moved_from moved_to) do if "%%A"=="display_state_%%N" set "display_state_%%N=%%B"
+if defined display_state_run_kind set "run_kind=%display_state_run_kind%"
+exit /b 0
+
+:remove_stopped_run_files
+rem Caller's scope (:finish_display_run_stopped). The names are this run's
+rem again (:set_temp_file_names, :init_run's staging directory), then
+rem :cleanup_temp, tried until robocopy has let go of its output (it may
+rem finish the files in flight after Ctrl+C), DASHBOARD_HELPER_WAIT_SECONDS
+rem at most. The staging directory stays while it holds anything: the log
+rem as far as it got.
+set "log_staged_path="
+if not defined display_state_run_name exit /b 0
+call :choose_temp_dir || exit /b 0
+set "temp_path_prefix=%temp_dir%\%TOOL_NAME%_%display_state_run_name%"
+call :set_temp_file_names
+set "plain_hash_csv_source=%temp_path_prefix%_hashes_source.csv"
+set "plain_hash_csv_destination=%temp_path_prefix%_hashes_destination.csv"
+set "staging_dir=%temp_path_prefix%_staging"
+set "staged_records_dir=%staging_dir%\records"
+set "staged_root_dir=%staging_dir%\root"
+set "log_staged_path=%staged_records_dir%\%RECORD_FILE_PREFIX%%display_state_stamp%.log"
+call :cleanup_temp
+for /l %%W in (1,1,%DASHBOARD_HELPER_WAIT_SECONDS%) do if exist "%temp_robocopy_unicode_output%" (
+    "%tool_ping%" -n 2 127.0.0.1 >nul
+    call :cleanup_temp
+)
+exit /b 0
+
+:write_stopped_display_block
+rem (:finish_display_run_stopped) The STOPPED block of a run that didn't end
+rem by itself, by how far it had got (display_state_phase; nothing written
+rem down: at a question). What isn't known is said so, never as "nothing was
+rem copied".
+set "abort_reason=The run was stopped before its end (Ctrl+C, or its process was ended)."
+if not defined display_state_phase goto write_stopped_display_block_now
+rem The script's own check runs in the first phase, before the copy.
+set "script_check_ran=1"
+set "result_script=NOT KNOWN: stopped before the log had the result"
+if "%display_state_phase%"=="checks" goto write_stopped_display_block_now
+set "stopped_checks=NOT RUN to its end"
+set "stopped_record=NOT RUN: no run record was written"
+set "result_script=run: its findings are in the log"
+if "%display_state_phase%"=="working" goto write_stopped_display_block_working
+rem recording: the checks had run, and the log has their results.
+set "stopped_copy=run: the result is in the log"
+set "stopped_checks=run: the result is in the log"
+set "result_script=%stopped_checks%"
+set "stopped_coverage=stopped after the checks, while the run record was being written or just after"
+set "stopped_record=NOT KNOWN: %display_state_stamp%%PARTIAL_RUN_SUFFIX% in the destination's records directory is an unfinished record, %display_state_stamp% a finished one"
+goto write_stopped_display_block_now
+:write_stopped_display_block_working
+set "stopped_coverage=stopped during the copy or the checks after it, nothing was verified to its end"
+set "stopped_copy=what was copied before the stop is in the destination, unverified: %display_state_destination%"
+if "%run_kind%"=="check" set "stopped_coverage=stopped during the check, nothing was verified to its end"
+if "%run_kind%"=="check" set "stopped_copy=NONE: nothing in the set was changed"
+if "%run_kind%"=="relocate" set "stopped_coverage=stopped at the move or after it, nothing was verified to its end"
+if "%run_kind%"=="relocate" set "stopped_copy=NONE: the set is at %display_state_moved_to%, or still at %display_state_moved_from% if the move had not ended"
+:write_stopped_display_block_now
+call :get_utc_now
+set "end_utc_iso=%utc_iso%"
+call :write_stopped_block console
+if not defined log_staged_path exit /b 0
+if not exist "%log_staged_path%" exit /b 0
+set "msg=The log of this stopped run is kept here: %log_staged_path%"
+call :show msg
+exit /b 0
+
 rem -- Live copy progress: the display helper ---------------------------------
 rem While the copy passes run (robocopy, synchronous, as always: started in
 rem the background it would ignore Ctrl+C and copy on after the script was
@@ -11327,7 +11921,8 @@ if %dashboard_copy_waits% gtr %DASHBOARD_HELPER_WAIT_SECONDS% goto dashboard_cop
 "%tool_ping%" -n 2 127.0.0.1 >nul
 goto dashboard_copy_end_wait
 :dashboard_copy_end_done
-del "%temp_dashboard_helper_done%" >nul 2>&1
+rem The marker stays: the line at :hand_over_to_display waits for a helper
+rem that has started and left none.
 exit /b 0
 
 :dashboard_helper_main
