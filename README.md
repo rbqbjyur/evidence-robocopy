@@ -28,11 +28,11 @@ It is a batch file on purpose: it uses only tools built into Windows and runs
 wherever robocopy does, including workstations where PowerShell or `.ps1`
 scripts are restricted, so it can travel with the evidence too.
 
-<img src="docs/images/demo.webp" alt="Windows Terminal, maximised: a forensic copy of an EWF image set from W:\Processing\EV03 to a working copy on a USB drive: the menard banner, the source and destination typed at the prompts, then the live display on its own screen across the window (the menard art at the top, the environment, the Source and Destination columns with the destination's FAT32 volume in yellow, the run history, the RESULT row pending, each check's status, the copy's bar moving through three segments, the failures and warnings lists side by side), the checks passing one by one, the hash bar moving segment by segment, the last frame with RESULT: PASS (exit code 0), the seal and the log, and after a key the result block on the normal screen">
+<img src="docs/images/demo.webp" alt="Windows Terminal, maximised: a forensic copy of an EWF image set from W:\Processing\EV03 to a working copy on a USB drive: the menard banner, the source and destination typed at the prompts, then the live display across the window (the environment, the Source and Destination columns with the destination's FAT32 volume in yellow, the run history, the RESULT row pending, each check's status, the copy's bar moving through three segments, the failures and warnings lists side by side), the checks passing one by one, the hash bar moving segment by segment, and the last frame with RESULT: PASS (exit code 0), the seal's SHA-256 and the log's location">
 
 A forensic copy to a USB drive in a maximised Windows Terminal window, with
-the live display. The copy is sped up ten times; the prompts, the checks and
-the result block play at real speed.
+the live display redrawn every second (`/redraw 1`). The copy is sped up ten
+times and the prompts twice, and waits are shortened.
 
 ## Table of contents
 
@@ -134,7 +134,7 @@ the result block play at real speed.
   directory that the reference record doesn't list (added since) fails the
   run: it is unexplained and not verified against anything.
 
-  <img src="docs/images/end-summary.webp" alt="Console: the result block of run 7, RESULT: PASS (exit code 0) with the Script, Copy, Metadata, Run records, Hash (SHA-256) and Record written checks each PASS, then the seal's SHA-256 for the custody notes and the log's location">
+  <img src="docs/images/end-summary.webp" alt="Console: the last frame of run 7, the result block with RESULT: PASS (exit code 0) and the Script, Copy, Metadata, Run records, Hash (SHA-256) and Record written checks each PASS, no failures or warnings, then the seal's SHA-256 for the custody notes, the log's location and how to leave">
 
   *The result block: the verdict and each check.*
 
@@ -203,7 +203,7 @@ the result block play at real speed.
   `EVIDENCE_ROBOCOPY_PLAIN=1` set, and when the input or the output is
   redirected.
 
-  <img src="docs/images/live-display.webp" alt="Windows Terminal, maximised: the live display after the copy: the menard art at the top, the environment cells, the Source and Destination columns with the destination's FAT32 volume in yellow, the run history, the RESULT row pending, the Script, Copy, Metadata and Run records checks each PASS, the Hash (SHA-256) bar at 68 % on the destination's last segment, Record written waiting, no failures and the FAT32 warning">
+  <img src="docs/images/live-display.webp" alt="Windows Terminal, maximised: the live display after the copy: the environment cells, the Source and Destination columns with the destination's FAT32 volume in yellow, the run history, the RESULT row pending, the Script, Copy, Metadata and Run records checks each PASS, the Hash (SHA-256) bar at 68 % on the destination's last segment, Record written waiting, no failures and the FAT32 warning">
 
   *The live display part-way through hashing, after the copy.*
 - **Update check.** Every run asks github.com once which release is the
@@ -353,7 +353,7 @@ unverified. One stopped while its record was being written had finished its
 checks: the record may be in the destination, unfinished (`<UTC>.partial`) or
 finished, and then holds the log.
 
-<img src="docs/images/destination-prompt.webp" alt="Console: the menard banner (its art, the Script line naming menard and evidence-robocopy), the source directory G:\Export\EV03 and the destination directory H:\Review\EV03 typed at the prompts">
+<img src="docs/images/destination-prompt.webp" alt="Windows Terminal: the menard banner (its art, the line naming menard and evidence-robocopy), the notice that the run isn't elevated, the source directory W:\Processing\EV03 as answered and the destination directory E:\Working-Copy typed at its prompt">
 
 *Source and destination, typed at the prompts.*
 
