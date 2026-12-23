@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record's rows after sorting. Until now the limit was a full path of exactly
   4,000 characters; a file just over it that can be hashed and recorded on
   both sides is now verified like any other.
+- Robocopy's output lines are no longer counted against those written into
+  the log. Only a path of over about 8,100 characters could be left out of
+  it, and such a run fails anyway.
 
 ## 2.10.0 - 2026-12-23
 

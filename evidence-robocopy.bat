@@ -1352,12 +1352,6 @@ rem   utc_clock_failed           1 if no UTC_METHODS worked (see :get_utc_now)
 rem   compare_lines_done         compare lines paired so far (the live
 rem                              display's compare bar)
 rem   copy_pass_last             the last pass in COPY_PASSES (never skipped)
-rem   copy_log_incomplete        1 if a line of robocopy's output couldn't be
-rem                              written into the log
-rem                              (:report_dropped_robocopy_lines)
-rem   robocopy_output_lines_written, _total  the lines the last
-rem                              :save_robocopy_unicode_output wrote, of
-rem                              those robocopy's output held
 rem   header_written             defined once the log header is complete
 for %%V in (copy_exit_codes copy_custody_exit_codes hashed_count_source hashed_count_destination hashed_count_custody unexpected_listing_lines hash_check_incomplete) do set "%%V=0"
 for %%V in (copy_files_copied copy_files_skipped copy_files_failed copy_files_mismatch copy_files_extras copy_files_total copy_passes_counted copy_counts_missing) do set "%%V=0"
@@ -1365,7 +1359,6 @@ for %%V in (hashed_units_source hashed_units_destination hashed_units_custody li
 for %%V in (metadata_differ_count metadata_check_incomplete reference_row_count match_count differ_count missing_count) do set "%%V=0"
 for %%V in (unreadable_count invalid_row_count added_file_count reference_seal_failed reference_unreadable utc_clock_failed) do set "%%V=0"
 for %%V in (run_record_count run_record_file_match_count run_record_problem_count history_row_count) do set "%%V=0"
-for %%V in (copy_log_incomplete robocopy_output_lines_written robocopy_output_lines_total) do set "%%V=0"
 set "run_records_checked="
 set "run_records_warned="
 rem The display's highlights (DASHBOARD_HIGHLIGHTS): defined where the
@@ -5819,9 +5812,8 @@ set "pass_exit_code=!errorlevel!"
 if defined dashboard_active (> "!temp_dashboard_pass!" echo %~1 copied) 2>nul
 call :add_pass_summary_counts
 if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path !pass_percentages! pass_exit_code
-call :report_dropped_robocopy_lines
 call :report_robocopy_exit_code pass_exit_code
-endlocal & set /a "copy_exit_codes|=%pass_exit_code%" & set "copy_log_incomplete=%copy_log_incomplete%" & set "copy_files_copied=%copy_files_copied%" & set "copy_files_skipped=%copy_files_skipped%" & set "copy_files_failed=%copy_files_failed%" & set "copy_files_mismatch=%copy_files_mismatch%" & set "copy_files_extras=%copy_files_extras%" & set "copy_files_total=%copy_files_total%" & set "copy_passes_counted=%copy_passes_counted%" & set "copy_counts_missing=%copy_counts_missing%" & exit /b 0
+endlocal & set /a "copy_exit_codes|=%pass_exit_code%" & set "copy_files_copied=%copy_files_copied%" & set "copy_files_skipped=%copy_files_skipped%" & set "copy_files_failed=%copy_files_failed%" & set "copy_files_mismatch=%copy_files_mismatch%" & set "copy_files_extras=%copy_files_extras%" & set "copy_files_total=%copy_files_total%" & set "copy_passes_counted=%copy_passes_counted%" & set "copy_counts_missing=%copy_counts_missing%" & exit /b 0
 
 :add_pass_summary_counts
 rem Caller's scope (:run_copy_pass, after robocopy and before its output is
@@ -5872,7 +5864,6 @@ call :is_directory source_records_directory && (
     "%tool_robocopy%" "!source_set_with_backslash!!RECORDS_DIR_NAME! " "!destination_set_with_backslash!!RECORDS_DIR_NAME! " *.* !COPY_FLAGS! /xf !ignored_arguments! /j /mt:1 /r:!RETRY_COUNT! /w:!RETRY_WAIT_SECONDS! !robocopy_progress_flags! !backup_flag! !log_option! %robocopy_console_redirection%
     set "pass_exit_code=!errorlevel!"
     if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path no pass_exit_code
-    call :report_dropped_robocopy_lines
     call :report_robocopy_exit_code pass_exit_code custody
     set /a "custody_exit_codes|=pass_exit_code"
 )
@@ -5881,7 +5872,6 @@ if exist "!source_set_with_backslash!!SCRIPT_FILE_PREFIX!*!SCRIPT_FILE_EXT!" (
     "%tool_robocopy%" "!source_set_path! " "!destination_set_path! " "!SCRIPT_FILE_PREFIX!*!SCRIPT_FILE_EXT!" /xf "!script_file_name!" !COPY_FLAGS! /lev:1 /j /mt:1 /r:!RETRY_COUNT! /w:!RETRY_WAIT_SECONDS! !robocopy_progress_flags! !backup_flag! !log_option! %robocopy_console_redirection%
     set "pass_exit_code=!errorlevel!"
     if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path no pass_exit_code
-    call :report_dropped_robocopy_lines
     call :report_robocopy_exit_code pass_exit_code custody
     set /a "custody_exit_codes|=pass_exit_code"
 )
@@ -5889,7 +5879,6 @@ if "!script_copy_route!"=="source" (
     "%tool_robocopy%" "!source_set_path! " "!destination_set_path! " "!script_file_name!" !COPY_FLAGS! /is /it /lev:1 /j /mt:1 /r:!RETRY_COUNT! /w:!RETRY_WAIT_SECONDS! !robocopy_progress_flags! !backup_flag! !log_option! %robocopy_console_redirection%
     set "pass_exit_code=!errorlevel!"
     if "!log_enabled!"=="1" call :save_robocopy_unicode_output log_staged_path no pass_exit_code
-    call :report_dropped_robocopy_lines
     call :report_robocopy_exit_code pass_exit_code custody
     set /a "custody_exit_codes|=pass_exit_code"
 )
@@ -5897,7 +5886,7 @@ if not defined custody_found (
     set "msg=No run records or script copies in the source set."
     call :show_and_log msg
 )
-endlocal & set "copy_log_incomplete=%copy_log_incomplete%" & set /a "copy_exit_codes|=%custody_exit_codes%, copy_custody_exit_codes|=%custody_exit_codes%" & exit /b 0
+endlocal & set /a "copy_exit_codes|=%custody_exit_codes%, copy_custody_exit_codes|=%custody_exit_codes%" & exit /b 0
 
 :ignored_names_as_robocopy_arguments  outVar
 rem IGNORED_CUSTODY_FILES as robocopy /xf arguments: each item quoted.
@@ -6817,19 +6806,6 @@ call :remember_problem msg
 endlocal & set "hash_check_incomplete=1"
 exit /b 0
 
-:report_dropped_robocopy_lines
-rem After :save_robocopy_unicode_output wrote robocopy's output into the
-rem log: lines it couldn't carry (over 8,000 characters: cmd skips them
-rem without a word) are missing from the log, which fails the Copy check
-rem (copy_log_incomplete, carried out of the pass's scope by the caller).
-if "%robocopy_output_lines_written%"=="%robocopy_output_lines_total%" exit /b 0
-setlocal EnableDelayedExpansion
-set "msg=[FAIL] Only !robocopy_output_lines_written! of the !robocopy_output_lines_total! lines of robocopy's output could be written into this log (cmd can't carry a line over 8000 characters): the output above is incomplete."
-call :show_and_log msg
-call :remember_problem msg
-endlocal & set "copy_log_incomplete=1"
-exit /b 0
-
 :check_history_against_records  mode  historyVar  recordsRootVar
 rem The one history checker (README, "History and run records"): a history
 rem (none when the history restarts) against the records directory of the
@@ -7483,7 +7459,6 @@ if %copy_failed_bits% neq 0 set "copy_status=FAIL"
 rem The codes are combined by OR, so one pass's abnormal code (negative, or
 rem above robocopy's range) stays out of range in the combination.
 call :is_robocopy_exit_code_in_range copy_exit_codes || set "copy_status=FAIL"
-if %copy_log_incomplete% neq 0 set "copy_status=FAIL"
 set "result_copy=%copy_status%: robocopy exit codes combined: %copy_exit_codes%"
 call :describe_copy_counts copy_counts_text
 rem The counts are the evidence passes'; a failed custody pass leads, so
@@ -7492,7 +7467,6 @@ set /a "copy_custody_failed_bits=copy_custody_exit_codes & ROBOCOPY_FAIL_MASK"
 call :is_robocopy_exit_code_in_range copy_custody_exit_codes || set "copy_custody_failed_bits=1"
 if defined copy_counts_text if %copy_custody_failed_bits% neq 0 set "copy_counts_text=the custody records' pass failed (robocopy exit code %copy_custody_exit_codes%); evidence: %copy_counts_text%"
 if defined copy_counts_text set "result_copy=%copy_status%: %copy_counts_text% (robocopy exit codes combined: %copy_exit_codes%)"
-if %copy_log_incomplete% neq 0 set "result_copy=%result_copy%, but its output in the log is incomplete"
 if "%copy_status%"=="FAIL" set "result_copy=%result_copy% (see Copy above, and Failures)"
 exit /b 0
 
@@ -8364,15 +8338,8 @@ rem code): outside robocopy's own range (stopped, e.g. by Ctrl+C) the log
 rem is rewritten too, so its last line, cut where robocopy stopped, gets a
 rem line end, and the next line of the log starts on a line of its own
 rem (round 12.4: "Robocopy exit code: ..." ran onto the last file's name).
-rem The rewrite counts the lines it writes against the lines robocopy's
-rem output holds (robocopy_output_lines_written, _total, for the caller):
-rem cmd skips a FOR /F iteration whose expanded command would pass 8,191
-rem characters without a word, so a line that long (a path over about
-rem 8,100 characters) would be missing from the log.
 setlocal DisableDelayedExpansion
 call :copy_variable %~1 robocopy_output_file
-set "lines_written=0"
-set "lines_total=0"
 set "robocopy_output_rewrite="
 if "%~2"=="yes" set "robocopy_output_rewrite=1"
 if not "%~3"=="" call :is_robocopy_exit_code_in_range %~3 || set "robocopy_output_rewrite=1"
@@ -8384,11 +8351,8 @@ if not defined robocopy_output_rewrite (
     type "%temp_robocopy_unicode_output%" >>"%robocopy_output_file%" 2>nul
     goto save_robocopy_unicode_output_done
 )
-type "%temp_robocopy_unicode_output%" 2>nul | "%tool_find%" /c /v "" >"%temp_count%"
-for /f "usebackq" %%N in ("%temp_count%") do set "lines_total=%%N"
 type "%temp_robocopy_unicode_output%" 2>nul | "%tool_findstr%" /n "^" >"%temp_robocopy_numbered%"
 (for /f "usebackq delims=" %%L in ("%temp_robocopy_numbered%") do (
-    set /a "lines_written+=1"
     set "robocopy_output_line=%%L"
     setlocal EnableDelayedExpansion
     set "robocopy_output_line=!robocopy_output_line:*:=!"
@@ -8405,7 +8369,7 @@ type "%temp_robocopy_unicode_output%" 2>nul | "%tool_findstr%" /n "^" >"%temp_ro
 )) >>"%robocopy_output_file%"
 :save_robocopy_unicode_output_done
 del "%temp_robocopy_unicode_output%" >nul 2>&1
-endlocal & set "robocopy_output_lines_written=%lines_written%" & set "robocopy_output_lines_total=%lines_total%" & exit /b 0
+endlocal & exit /b 0
 
 :save_robocopy_listing  outFileVar
 rem Write a listing robocopy made (temp_robocopy_unicode_output, UTF-16) to
