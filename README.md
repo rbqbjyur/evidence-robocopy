@@ -343,6 +343,8 @@ program starts the script or captures its output: PowerShell can't be told
 from a double-click, so the run would wait there unseen.
 
 Ctrl+C, then Y at cmd's question ("Terminate batch job (Y/N)?"), stops a run.
+During a copy cmd asks only once robocopy has ended, which can take some
+seconds: wait for the question, then answer it.
 The console is given back as it was, the run's working files are removed from
 TEMP, and a STOPPED block says how far the run had got; the exit code is 1 (the
 exceptions: "What it does not do"). A log still in TEMP then stays there, its
@@ -740,9 +742,10 @@ are shown under their counts; the plain output lists them all.
   update check as "not checked" (a warning), and `/update` can't download.
 - Move a set to another volume or to or from a network path (`/relocate`
   is a rename within one volume; for another volume, copy the set there).
-- Show cmd's question after a Ctrl+C during a copy with the live display:
-  the display is drawn over it. Y and Enter, typed all the same, stop the
-  run. Robocopy may first finish the files in flight.
+- Stop a copy at the moment Ctrl+C is pressed: cmd asks its question once
+  robocopy has ended. A Y typed before the question shows can be lost, and
+  a second Ctrl+C at the question can let the run go on. Such a run doesn't
+  pass: robocopy was stopped, so the Copy check fails.
 - Stop at every Ctrl+C: once in testing, one pressed between two of the
   checks before the copy left the run going. A run that has stopped says
   STOPPED.
