@@ -5,7 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 2.10.0 - Unreleased
+## 2.10.0 - 2026-12-23
+
+### Known issues
+- A Ctrl+C pressed while the script starts one short program after another
+  (between the last answer and the copy, or in the first second of a run)
+  doesn't always stop the run: seen once in two tries, not tried on 2.9.4.
+  A run that has stopped says STOPPED.
+- When the window is resized on the last frame, the new layout can take up
+  to 10 s, and a `q` pressed meanwhile is lost. Pressed again, it works.
+- A copy that can't place the script in the destination set directory can
+  still end in PASS: a new set then has no copy of the script. A warning
+  and the summary's Script copy line say so. Not new in 2.10.0.
 
 ### Added
 - A copy of raw evidence compares the source's file ID with those of the
@@ -50,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each size with its own unit (`1.23 GiB of 4.50 GiB`).
 - Every question has one form: a rule, the question with its default in
   brackets, what is expected, then `> `. A refused answer is asked again
-  whole, with the reason above the `> `. No answer means anything new.
+  whole, with the reason above the `> `. Every answer means what it did
+  before.
 - The result line says what the verdict covers: `RESULT: PASS - every file
   matches the reference record (exit code 0)`; a FAIL names the checks. The
   block ends with `Finished: <UTC>, after <h>:<mm>:<ss>`, in the log too.
@@ -88,14 +100,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before the copy, with nothing copied and exit code 255, or 0 when the
   script was typed at an open Command Prompt. It goes on, with the warning
   that the clock's status couldn't be read.
+- An update check answered with something other than GitHub's redirect (a
+  captive portal's page) ended the run in the same way. It goes on, with the
+  warning that the answer named no release.
 - UTC times were worked out with the registry's offset (`ActiveTimeBias`)
   alone, and were wrong, with no warning, where Windows was running with
   another. A run now uses the offset Windows is running with (`w32tm /tz`),
   and warns when the registry's differs, naming both. The registry's is used
   only where the running one can't be read, with a warning that says so.
-- An update check answered with something other than GitHub's redirect (a
-  captive portal's page) ended the run in the same way. It goes on, with the
-  warning that the answer named no release.
 - A junction, a symbolic link or a mounted volume in place of the
   destination's evidence directory is refused. Until now the evidence was
   written to and verified at its target, outside the set, and the run passed.
