@@ -500,13 +500,10 @@ set "FILESYSTEM_FILE_LIMIT_FAT32_TEXT=4 GiB"
 set "FILESYSTEM_FILE_LIMIT_FAT=2147483648"
 set "FILESYSTEM_FILE_LIMIT_FAT_TEXT=2 GiB"
 rem Free space before the copy (2.8.0; owner): the bytes the passes will
-rem copy, plus one part in 10^FREE_SPACE_MARGIN_DROP_DIGITS of them (2: one
-rem hundredth) and FREE_SPACE_MARGIN_MIB for the run record and the file
-rem system's slack, must be free on the destination volume, or the run
-rem stops before copying. The numbers are digit strings, added and compared
-rem as such (:add_decimal_strings, :compare_decimal_strings): cmd's
-rem arithmetic is 32-bit.
-set "FREE_SPACE_MARGIN_DROP_DIGITS=2"
+rem copy, plus FREE_SPACE_MARGIN_PERCENT of them and FREE_SPACE_MARGIN_MIB
+rem for the run record and the file system's slack, must be free on the
+rem destination volume, or the run stops before copying.
+set "FREE_SPACE_MARGIN_PERCENT=1"
 set "FREE_SPACE_MARGIN_MIB=64"
 
 rem Invalid answers allowed per prompt before the run aborts. Stops an endless
@@ -5536,10 +5533,11 @@ exit /b 0
 
 :check_destination_free_space
 rem Caller's scope (:prepare_copy_passes). The bytes the passes will copy
-rem (copy_pass_<pass>_bytes, added as digit strings), plus one part in
-rem 10^FREE_SPACE_MARGIN_DROP_DIGITS of them and FREE_SPACE_MARGIN_MIB for
-rem the run record and the file system's slack, against the destination
-rem volume's free bytes (:read_free_bytes). Too little: exit 1 with
+rem (copy_pass_<pass>_bytes), plus FREE_SPACE_MARGIN_PERCENT of them and
+rem FREE_SPACE_MARGIN_MIB for the run record and the file system's slack,
+rem against the destination volume's free bytes (:read_free_bytes). SET /A
+rem is 32-bit, so all are whole millions of bytes, what is needed rounded
+rem up and what is free rounded down. Too little: exit 1 with
 rem abort_reason naming both numbers; nothing has been copied. Free space
 rem or the bytes to copy that can't be read: a warning, and the copy goes on
 rem (robocopy's ERROR 112 fails the run if the volume fills). Then, when
@@ -5547,7 +5545,7 @@ rem the destination's file system has a file-size limit
 rem (FILESYSTEM_FILE_LIMIT_<fs>), the source is listed for files of that
 rem size or more (:find_files_over_limit): any makes the run stop too, the
 rem first named, since the copy would fail part-way (owner, 2026-10-24).
-set "bytes_to_copy=0"
+set "millions_to_copy=0"
 set "bytes_to_copy_known=1"
 for %%P in (%COPY_PASSES%) do call :add_pass_bytes_to_copy %%P
 if not defined bytes_to_copy_known (
@@ -5555,24 +5553,24 @@ if not defined bytes_to_copy_known (
     call :add_warning msg
     goto check_destination_free_space_limit
 )
-set "bytes_margin=%bytes_to_copy%"
-call :drop_last_digits bytes_margin %FREE_SPACE_MARGIN_DROP_DIGITS%
-set /a "bytes_margin_fixed=FREE_SPACE_MARGIN_MIB * 1048576"
-call :add_decimal_strings bytes_margin bytes_margin_fixed bytes_margin
-call :add_decimal_strings bytes_to_copy bytes_margin bytes_required
+set /a "millions_margin=millions_to_copy / 100 * FREE_SPACE_MARGIN_PERCENT + FREE_SPACE_MARGIN_PERCENT + FREE_SPACE_MARGIN_MIB * 1048576 / 1000000 + 1"
+set /a "millions_required=millions_to_copy + millions_margin"
 call :read_free_bytes destination_volume_directory bytes_free
 if "%bytes_free%"=="unknown" (
     set "msg=Free space: the destination volume's free space couldn't be read (fsutil volume diskfree and dir both failed), so it isn't compared with the bytes to copy (robocopy's ERROR 112 fails the run if the volume fills)."
     call :add_warning msg
     goto check_destination_free_space_limit
 )
-call :compare_decimal_strings bytes_free bytes_required free_space_order
-if not "%free_space_order%"=="less" goto check_destination_free_space_limit
-call :format_decimal_string bytes_required bytes_required_text
-call :format_decimal_string bytes_to_copy bytes_to_copy_text
-call :format_decimal_string bytes_margin bytes_margin_text
-call :format_decimal_string bytes_free bytes_free_text
-set "abort_reason=Not enough free space on the destination volume: %bytes_required_text% bytes needed (%bytes_to_copy_text% to copy, plus a margin of %bytes_margin_text% for the run record and the file system), %bytes_free_text% bytes free. Nothing was copied."
+call :whole_millions bytes_free millions_free
+if %millions_free% geq %millions_required% goto check_destination_free_space_limit
+set "bytes_required=%millions_required%000000"
+set "bytes_to_copy=%millions_to_copy%000000"
+set "bytes_margin=%millions_margin%000000"
+call :binary_size_text bytes_required size_required
+call :binary_size_text bytes_to_copy size_to_copy
+call :binary_size_text bytes_margin size_margin
+call :binary_size_text bytes_free size_free
+set "abort_reason=Not enough free space on the destination volume: %size_required% needed (%size_to_copy% to copy, plus a margin of %size_margin% for the run record and the file system), %size_free% free. Nothing was copied."
 exit /b 1
 :check_destination_free_space_limit
 if not defined destination_filesystem exit /b 0
@@ -5586,19 +5584,29 @@ if "%over_limit_count%"=="unknown" (
     exit /b 0
 )
 if %over_limit_count% equ 0 exit /b 0
-call :format_decimal_string over_limit_example_size over_limit_example_size_text
+call :binary_size_text over_limit_example_size over_limit_example_size_text
 rem A path over 4,000 characters is cut: the line below could pass cmd's
 rem 8,191 characters, which ends the script (issue 81).
 if not "%over_limit_example_path:~4000,1%"=="" set "over_limit_example_path=%over_limit_example_path:~0,1000%..."
-set "abort_reason=The destination's file system is %destination_filesystem%, which can't hold a file of %filesystem_file_limit_text% or more, and the source has %over_limit_count% such file(s), e.g. %over_limit_example_path% (%over_limit_example_size_text% bytes): the copy would fail part-way. Choose a destination with another file system. Nothing was copied."
+set "abort_reason=The destination's file system is %destination_filesystem%, which can't hold a file of %filesystem_file_limit_text% or more, and the source has %over_limit_count% such file(s), e.g. %over_limit_example_path% (%over_limit_example_size_text%): the copy would fail part-way. Choose a destination with another file system. Nothing was copied."
 exit /b 1
 
 :add_pass_bytes_to_copy  passId
 rem Caller's scope (:check_destination_free_space): one pass's bytes into
-rem bytes_to_copy; a pass whose listing failed clears bytes_to_copy_known.
+rem millions_to_copy; a pass whose listing failed clears
+rem bytes_to_copy_known.
 call :copy_variable copy_pass_%~1_bytes pass_bytes_to_copy
 if "%pass_bytes_to_copy%"=="unknown" (set "bytes_to_copy_known=" & exit /b 0)
-call :add_decimal_strings bytes_to_copy pass_bytes_to_copy bytes_to_copy
+call :whole_millions pass_bytes_to_copy pass_millions_to_copy
+set /a "millions_to_copy+=pass_millions_to_copy + 1"
+exit /b 0
+
+:whole_millions  bytesVar  outVar
+rem A byte count's whole millions: its digits but the last six.
+setlocal EnableDelayedExpansion
+set "millions=!%~1:~0,-6!"
+if not defined millions set "millions=0"
+endlocal & set "%~2=%millions%"
 exit /b 0
 
 :find_files_over_limit  limitVar
@@ -8419,77 +8427,6 @@ set /a "code=!%~1!"
 if !code! lss 0 (endlocal & exit /b 1)
 if !code! gtr %ROBOCOPY_EXIT_CODE_HIGHEST% (endlocal & exit /b 1)
 endlocal & exit /b 0
-
-:add_decimal_strings  aVar  bVar  outVar
-rem The sum of two numbers held as digit strings (byte counts past cmd's
-rem 32-bit arithmetic), digit by digit from the right with a carry, up to 24
-rem digits each; leading zeros off the result.
-setlocal EnableDelayedExpansion
-set "pad=000000000000000000000000"
-set "a=!pad!!%~1!"
-set "b=!pad!!%~2!"
-set "a=!a:~-24!"
-set "b=!b:~-24!"
-set "carry=0"
-set "sum="
-for /l %%P in (23,-1,0) do (
-    set /a "digit=!a:~%%P,1! + !b:~%%P,1! + carry"
-    set /a "carry=digit / 10, digit=digit %% 10"
-    set "sum=!digit!!sum!"
-)
-if !carry! gtr 0 set "sum=!carry!!sum!"
-for /l %%I in (1,1,24) do if "!sum:~0,1!"=="0" if not "!sum:~1!"=="" set "sum=!sum:~1!"
-endlocal & set "%~3=%sum%"
-exit /b 0
-
-:compare_decimal_strings  aVar  bVar  outVar
-rem a against b, both digit strings: less, equal or greater. Leading zeros
-rem off, then the longer is the greater, and of two the same length the
-rem lexically greater (a letter in front keeps IF from reading them as
-rem numbers, which would overflow).
-setlocal EnableDelayedExpansion
-set "a=!%~1!"
-set "b=!%~2!"
-for /l %%I in (1,1,24) do (
-    if "!a:~0,1!"=="0" if not "!a:~1!"=="" set "a=!a:~1!"
-    if "!b:~0,1!"=="0" if not "!b:~1!"=="" set "b=!b:~1!"
-)
-call :strlen a a_length
-call :strlen b b_length
-set "order=equal"
-if !a_length! lss !b_length! set "order=less"
-if !a_length! gtr !b_length! set "order=greater"
-if "!order!"=="equal" if "x!a!" lss "x!b!" set "order=less"
-if "!order!"=="equal" if "x!a!" gtr "x!b!" set "order=greater"
-endlocal & set "%~3=%order%"
-exit /b 0
-
-:drop_last_digits  digitsVar  count
-rem The digit string with its last count digits dropped (a division by a
-rem power of ten, rounded down), "0" when nothing is left.
-setlocal EnableDelayedExpansion
-set "digits=!%~1!"
-for /l %%I in (1,1,%~2) do if defined digits if "!digits:~1!"=="" (set "digits=0") else set "digits=!digits:~0,-1!"
-if not defined digits set "digits=0"
-endlocal & set "%~1=%digits%"
-exit /b 0
-
-:format_decimal_string  digitsVar  outVar
-rem A byte count (a digit string) for a message: thousands separated by
-rem commas and, from 1,024 up, the size in brackets (:binary_size_text),
-rem e.g. "12,345,678,901 (11.50 GiB)".
-setlocal EnableDelayedExpansion
-set "digits=!%~1!"
-set "rest=!digits!"
-set "grouped="
-for /l %%I in (1,1,8) do if defined rest (
-    if "!rest:~-3!"=="!rest!" (set "grouped=!rest!!grouped!" & set "rest=") else (set "grouped=,!rest:~-3!!grouped!" & set "rest=!rest:~0,-3!")
-)
-call :binary_size_text digits size_text
-set "bracketed_size= (!size_text!)"
-if "!size_text:~-5!"=="bytes" set "bracketed_size="
-endlocal & set "%~2=%grouped%%bracketed_size%"
-exit /b 0
 
 :binary_size_text  digitsVar  outVar
 rem A byte count (a digit string of up to 24 digits) as a size: "n bytes"
