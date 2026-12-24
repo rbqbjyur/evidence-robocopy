@@ -54,6 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a needed SHA-256 that can't be read from that record is now one message
   each. A version with a dot too many at its start or end ("2.11.0.") is no
   longer taken as a valid one.
+- A rerun from a source set whose history is lost, or can't be matched with
+  its run records and doesn't fit the destination's, into a destination set
+  that has a history now stops before copying. Until now such a run could
+  still copy, and failed in every case.
 
 ### Removed
 - A file whose path is too long for cmd and its tools (over about 4,000
