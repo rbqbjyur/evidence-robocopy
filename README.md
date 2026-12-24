@@ -63,7 +63,8 @@ times and the prompts twice, and waits are shortened.
   the source's set directory under another path (a mapped drive letter
   and its share, a share under two names, a subst drive) is refused: a
   probe file created in the destination set directory is looked for
-  through the source's path. See [Set and evidence
+  through the source's path. A destination inside the source under another
+  path stops the run before anything is copied. See [Set and evidence
   directories](#set-and-evidence-directories).
 - **SHA-256 verification against a reference record.** A first copy hashes
   the source and records it; that record is the reference for this and every
@@ -148,9 +149,10 @@ times and the prompts twice, and waits are shortened.
   a copy pass doesn't write unbuffered; the source has no history, so the
   copy isn't checked against an earlier record; run records the Run records
   check will fail; a newer script than the previous run's; the set was moved
-  or copied by other means; the source set's evidence directory is a junction,
-  a symbolic link or a mounted volume; whether the destination is inside raw evidence under
-  another path couldn't be fully checked; the console couldn't be switched
+  or copied by other means; the source, or the source set's evidence
+  directory, is a junction, a symbolic link or a mounted volume; part of the
+  source couldn't be listed, so whether the destination is inside that part
+  couldn't be told; the console couldn't be switched
   to UTF-8. Links in the source that weren't copied are found after the
   copy, so they are listed with the summary's warnings.
 - **Free space before the copy.** The files still to copy are listed
@@ -434,13 +436,14 @@ path, so one directory under two paths of any kind (a share under two names,
 a subst drive, a junction) is refused. When they are one directory, that file
 has been in the source's set directory for the moment it took; it is created
 in the destination set directory only, which the ancestor check above has
-already found to be inside no set. For raw evidence, which has no history or
-run records to find (S4, or a script copy beside it), the file IDs of the
-destination set directory and of each directory above it are read (`fsutil file queryfileid`) and compared with the source's:
-a match on the same volume serial number, or on one that can't be told, is
-refused. So is a destination reached through a junction or a symbolic link,
-whose target can't be compared this way, and raw evidence given as such a
-link: give the directory's own path. The log header names a mapped drive's
+already found to be inside no set. A second one lies there while the source
+is listed before the copy. If the listing names it, the destination is inside
+the source by a path that doesn't show it (a subst drive, a share that starts
+at the source or below it, a mounted volume, a link), and the run stops before
+anything is copied. In that case the file, and the set directory if this run
+made it, were inside the evidence for that time. Both are removed, the reason
+says so, and the directory they were in may keep a new last-modified time. A
+source that can't be listed stops the run too. The log header names a mapped drive's
 share, and the history's volume cell reads "network drive".
 
 ```
@@ -708,22 +711,23 @@ are shown under their counts; the plain output lists them all.
   are written unbuffered, but only ejecting or dismounting the drive
   flushes the rest. Elevated, Windows' file cache holds the copied files
   too (backup mode), so hashing may not reach the drive at all.
-- Prove that a destination is outside *raw* evidence (a directory with
-  no history or run records above it) by every path. A destination inside a
-  set is refused by any path, up to 256 directories deep; for raw evidence
-  a destination below a directory named like the evidence directory is
-  refused (which also refuses a lab directory that merely shares the
-  name: give another location), and so is one below a directory with the
-  source's file ID and volume serial number (which also refuses the same
-  place on a clone of its volume). A share or a drive letter that starts
-  below the evidence directory isn't recognised, because its path never
-  passes that directory. A file ID that can't be read is a warning.
+- Refuse a destination on a volume mounted below the source, given by
+  that volume's own path, or, not elevated, in a part of the source that
+  can't be listed. The copy doesn't read either place: robocopy doesn't enter
+  the mounted volume, and the part that can't be listed fails the copy.
+- Check a `/nonforensic` destination for being inside the source by a path
+  that doesn't show it. The same directory under two paths is refused.
+- Name the right volume for a path that leads to another volume through a
+  junction, a symbolic link or a mounted volume: the log, the history, the
+  free-space check and the file size limit go by the drive letter's volume.
 - Remove its probe file from a destination set directory it can't list.
   Elevated, an empty drive or share root that denies the account listing
   reads as empty, so the probe file is created there but can't be found:
   the destination is refused and the file
   (`evidence-robocopy_same-directory-probe_<n>.tmp`) named, for removal
-  by hand.
+  by hand. A run whose window is closed, or that is stopped with redirected
+  input, while the source is being listed can leave one too; the next copy
+  to that set names it and is refused until it is removed.
 - Start without a prompt from a share named by its IP address: Windows
   shows its security warning ("a location outside your local network")
   first; by the server's name it starts at once.

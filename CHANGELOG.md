@@ -70,6 +70,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copy is now a new set, without the question whether to continue. One that
   holds a script copy beside a partial first copy, with neither history nor
   run records, is now refused, as it already was without the script copy.
+- A destination inside the source under another path is found by a probe
+  file: an empty file lies in the destination set directory while the source
+  is listed before the copy, and if the listing names it the run stops, with
+  nothing copied. Until now raw evidence was compared by its name and its file
+  ID with each directory above the destination, when the destination was
+  given. New with it:
+  - A share or a drive letter that starts below the source is recognised.
+  - Copies from a set are checked too. A destination inside the target of a
+    source set's linked evidence directory was accepted, and the copy went
+    into the evidence it was reading. Not new in 2.10.0.
+  - A directory that only shares the evidence directory's name
+    (`F:\EV01\Copy` for `E:\EV01`), and the same place on a clone of the
+    source's volume, are no longer refused.
+  - In the bad case the empty file, and the set directory if the run made it,
+    have been inside the evidence. Both are removed and the reason names
+    them. The run ends there; until now the destination was asked again.
+  - A source that can't be listed at all stops the run before the copy. One
+    that can only be listed in part is a warning, and the copy fails on that
+    part as before.
+- Raw evidence can be copied to a destination reached through a junction or a
+  symbolic link, as a set could, and can itself be given as one. 2.10.0
+  refused both, since file IDs can't be compared through a link. A source that
+  is a link or a mounted volume is a warning.
 - A source directory that holds a history or run records is taken as the set
   directory when its parent holds them too. Until now that was refused, as was
   any pair where each held some custody file, a script copy included ("Both
@@ -99,8 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The header in the log of a run stopped before its header was written. That
   log, kept in `%TEMP%`, still gives the reason.
 - The refusal of a destination or relocation target more than 256 directories
-  deep. The checks for a set, or a directory named like the evidence
-  directory, above it still walk up 256 directories.
+  deep. The check for a set above it still walks up 256 directories.
 - The clock warning for leap indicator 3 alone. The clock is still warned
   about when its last synchronisation is unknown or over 168 hours old, or
   its reference is the machine's own clock.

@@ -356,8 +356,9 @@ set "HISTORY_FILE_NAME=evidence-robocopy-history.csv"
 set "RECORDS_DIR_NAME=evidence-robocopy-records"
 set "RECORD_FILE_PREFIX=evidence-robocopy_"
 set "PARTIAL_RUN_SUFFIX=.partial"
-rem The zero-byte file :probe_same_directory creates in the destination
-rem set directory and looks for through the source's path (2.9.0): its
+rem The zero-byte file :create_probe_file makes in the destination set
+rem directory, looked for through the source's path (:probe_same_directory)
+rem and in the source's listing (:refuse_destination_inside_source): its
 rem name is this prefix and random digits, ".tmp". Not a custody file:
 rem one left behind (named by the refusal) makes the set rules refuse the
 rem set until it is removed.
@@ -1138,11 +1139,11 @@ echo   by whatever path, is refused. A destination that is the source's set
 echo   directory under another path (a mapped drive letter and its share, a
 echo   share under two names, a subst drive) is refused too: a probe file
 echo   created in the destination set directory is looked for through the
-echo   source's path. Refused too: a destination inside raw evidence under
-echo   another path (the file IDs of the directories above it are compared
-echo   with the source's), or reached through a junction or a symbolic link;
-echo   raw evidence given as such a link; and an evidence directory in the
-echo   destination that is a junction, a symbolic link or a mounted volume.
+echo   source's path. A copy whose destination is inside the source under
+echo   another path stops before anything is copied: a second probe file is
+echo   looked for when the source is listed. Refused too: an evidence
+echo   directory in the destination that is a junction, a symbolic link or a
+echo   mounted volume.
 echo   A drive letter mapped to a share is a network share: times are
 echo   compared to 2 s, and the log header names the share.
 echo.
@@ -1309,7 +1310,11 @@ set "log_sealed="
 set "exit_code=%EXIT_CODE_FAIL%"
 set "result_script_copy=not attempted"
 set "source_link_warning="
-set "source_containment_warning="
+rem The probe file in the destination set directory while the source is
+rem listed (:prepare_copy_passes): its path, and 1 once a listing named it.
+set "probe_path="
+set "probe_listed="
+set "destination_set_directory_made="
 set "staging_dir="
 set "staging_dir_missing="
 set "staged_relocation_path="
@@ -2058,11 +2063,13 @@ rem A set whose evidence directory is a reparse point holds only the link
 rem (2.10.0; the owner, 2026-12-22): a check or a relocation would verify
 rem its target, outside the set, and pass, so it is refused; a copy reads
 rem through it into a real directory, so it goes on, with a warning
-rem (source_link_warning, listed by :check_environment). Sets
+rem (source_link_warning, listed by :check_environment), and so does a copy
+rem of raw evidence that is one (2.11.0; the owner, 2026-12-24). A volume's
+rem root is no reparse point, and a share's has no attributes to read. Sets
 rem identify_problem and exits 1 on a refusal.
 set "source_link_warning="
 set "evidence_link_state=none"
-if defined source_set_path call :inspect_evidence_link source_path
+call :is_volume_root source_path || call :inspect_evidence_link source_path
 if "%run_kind%"=="copy" goto accept_source_for_run_kind_copy
 if not defined source_set_path (
     set "identify_problem=%run_kind_switch% takes a set (its set directory, or its evidence directory): this is raw evidence (no history or run records here or in the directory above), with no record to verify against. A first copy makes one."
@@ -2078,8 +2085,13 @@ set "identify_problem=The evidence directory in the set (%source_path%) is a rep
 if "%evidence_link_state%"=="unread" set "identify_problem=Whether the evidence directory in the set (%source_path%) is a reparse point couldn't be told: its attributes couldn't be read. %run_kind_switch% refuses it."
 exit /b 1
 :accept_source_for_run_kind_copy
+if not defined source_set_path goto accept_source_for_run_kind_copy_raw
 if "%evidence_link_state%"=="linked" set "source_link_warning=The evidence directory in the source set (%source_path%) is a reparse point (a junction, a symbolic link or a mounted volume): the source set holds only the link, and the evidence is copied from its target."
 if "%evidence_link_state%"=="unread" set "source_link_warning=Whether the evidence directory in the source set (%source_path%) is a reparse point couldn't be told: its attributes couldn't be read."
+exit /b 0
+:accept_source_for_run_kind_copy_raw
+if "%evidence_link_state%"=="linked" set "source_link_warning=The source (%source_path%) is a reparse point (a junction, a symbolic link or a mounted volume): the evidence is copied from its target."
+if "%evidence_link_state%"=="unread" set "source_link_warning=Whether the source (%source_path%) is a reparse point couldn't be told: its attributes couldn't be read."
 exit /b 0
 
 :script_is_inside_set
@@ -2333,8 +2345,6 @@ rem Caller's scope. Apply rules S1-S4 to source_given_path (typed, or the
 rem script's directory taken with Enter). On a problem, set identify_problem
 rem and exit 1.
 set "identify_problem="
-set "source_link_kind=none"
-set "source_identity_path="
 set "source_set_path="
 set "source_set_with_backslash="
 call :holds_history_or_records source_given_with_backslash && goto identify_source_set_rule_s2
@@ -2354,7 +2364,6 @@ if defined source_parent_path call :is_raw_master source_parent_with_backslash &
 rem S4: no history or run records here or above: raw evidence, a first copy.
 set "source_path=%source_given_path%"
 set "source_with_backslash=%source_given_with_backslash%"
-call :refuse_linked_raw_source || exit /b 1
 call :name_directory_for_copy source_path evidence_directory_name
 set "set_directory_name=%evidence_directory_name%"
 set "source_set_rule=S4: raw evidence (no history or run records here or in the directory above): a first copy"
@@ -2369,7 +2378,6 @@ call :check_set_directory_contents source || exit /b 1
 set "evidence_directory_name=%inspect_evidence_name%"
 set "source_path=%source_set_with_backslash%%evidence_directory_name%"
 set "source_with_backslash=%source_path%\"
-set "source_identity_path=%source_path%"
 call :name_directory_for_copy source_set_path set_directory_name
 set "source_set_rule=S2: the directory holds the custody files: it is the set directory"
 if defined default_source_taken set "source_set_rule=S1: the script's directory (Enter): it is the set directory"
@@ -2390,7 +2398,6 @@ if /i not "%inspect_evidence_name%"=="%source_given_name%" (
 set "evidence_directory_name=%inspect_evidence_name%"
 set "source_path=%source_given_path%"
 set "source_with_backslash=%source_given_with_backslash%"
-set "source_identity_path=%source_path%"
 call :name_directory_for_copy source_set_path set_directory_name
 set "source_set_rule=S3: the directory above holds the custody files: this is its evidence directory"
 exit /b 0
@@ -2602,8 +2609,7 @@ exit /b 1
 :probe_same_directory  writeDirVar  lookDirVar
 rem Are two directories, named by two paths, one directory? Exit 0 when
 rem they are, 1 when they aren't, 2 when it couldn't be told (probe_problem
-rem says why). A zero-byte file with a name of this run's own
-rem (PROBE_FILE_PREFIX and random digits) is created in the first
+rem says why). A probe file (:create_probe_file) is created in the first
 rem directory, looked for through the second's path, and removed: seen
 rem there, the two paths name one directory, by whatever route (a mapped
 rem drive, a share under another name, a subst drive, a junction); no name
@@ -2614,51 +2620,61 @@ rem directory (2.9.0; owner, 2026-10-27; round 15.8: a set reached by two
 rem routes was "copied" onto itself and a run record claiming the copy
 rem written into it). A file that can't be created, or can't be removed, is
 rem named (probe_problem), exit 2; the set rules refuse a set holding one
-rem until it is removed. IF EXIST finds a file through FindFirstFile, which
-rem a directory that denies listing refuses even for a file just made in
-rem it, and DEL finds it the same way (round 15.13: an elevated run's empty
-rem share root denying listing passed :confirm_directory_readable's root
-rem branch, and the file was left there, reported as never created). So a
-rem file made but not found is followed by :confirm_directory_readable on
-rem its directory, which holds the file by then, so the root branch can't
-rem read it as empty: a directory that can't be listed is named with the
-rem file, which may still be there, to remove by hand (no removal is
-rem tried: DEL finds it as IF EXIST does). Both directories exist.
+rem until it is removed. Both directories exist.
 rem Delayed expansion off: "!" and "%" in paths stay.
 setlocal DisableDelayedExpansion
-set "probe_problem="
-set "probe_result=1"
-set "probe_name=%PROBE_FILE_PREFIX%%RANDOM%%RANDOM%%RANDOM%.tmp"
-call :copy_variable %~1 probe_write_directory
-call :copy_variable %~2 probe_look_directory
-set "probe_write_path=%probe_write_directory%%probe_name%"
-set "probe_look_path=%probe_look_directory%%probe_name%"
-if exist "%probe_write_path%" (
-    set "probe_problem=a file named %probe_write_path% was already there"
-    set "probe_result=2"
-    goto probe_same_directory_done
-)
-(type nul >"%probe_write_path%") 2>nul || (
-    set "probe_problem=the probe file %probe_write_path% couldn't be created (the directory can't be written to, or can't be reached)"
-    set "probe_result=2"
-    goto probe_same_directory_done
-)
-if not exist "%probe_write_path%" goto probe_same_directory_not_found
-if exist "%probe_look_path%" set "probe_result=0"
-del "%probe_write_path%" >nul 2>&1
-if exist "%probe_write_path%" (
-    set "probe_problem=the probe file %probe_write_path% couldn't be removed: remove it by hand"
-    set "probe_result=2"
-)
-goto probe_same_directory_done
-:probe_same_directory_not_found
-rem Created, yet not found: the directory decides which (see above).
 set "probe_result=2"
-set "probe_problem=the probe file %probe_write_path% was created but can't be found: its directory couldn't be listed (access denied, or the device isn't readable), so the file may still be there: remove it by hand"
-call :confirm_directory_readable probe_write_directory || goto probe_same_directory_done
-set "probe_problem=the probe file %probe_write_path% was created, but then couldn't be found"
+call :create_probe_file %~1 || goto probe_same_directory_done
+call :copy_variable %~2 probe_look_directory
+set "probe_result=1"
+if exist "%probe_look_directory%%probe_name%" set "probe_result=0"
+call :remove_probe_file || set "probe_result=2"
 :probe_same_directory_done
 endlocal & set "probe_problem=%probe_problem%" & exit /b %probe_result%
+
+:create_probe_file  directoryWithBackslashVar
+rem Caller's scope, delayed expansion off. A zero-byte file with a name of
+rem this run's own (PROBE_FILE_PREFIX and random digits) in the directory:
+rem probe_name, and probe_path with the directory. Exit 1, with
+rem probe_problem, when it couldn't be made or can't be found. IF EXIST
+rem finds a file through FindFirstFile, which a directory that denies
+rem listing refuses even for a file just made in it, and DEL finds it the
+rem same way (round 15.13: an elevated run's empty share root denying
+rem listing passed :confirm_directory_readable's root branch, and the file
+rem was left there, reported as never created). So a file made but not found
+rem is followed by :confirm_directory_readable on its directory, which holds
+rem the file by then, so the root branch can't read it as empty: a directory
+rem that can't be listed is named with the file, which may still be there,
+rem to remove by hand (no removal is tried: DEL finds it as IF EXIST does).
+set "probe_problem="
+set "probe_name=%PROBE_FILE_PREFIX%%RANDOM%%RANDOM%%RANDOM%.tmp"
+call :copy_variable %~1 probe_write_directory
+set "probe_path=%probe_write_directory%%probe_name%"
+if exist "%probe_path%" (
+    set "probe_problem=a file named %probe_path% was already there"
+    exit /b 1
+)
+(type nul >"%probe_path%") 2>nul || (
+    set "probe_problem=the probe file %probe_path% couldn't be created (the directory can't be written to, or can't be reached)"
+    exit /b 1
+)
+if exist "%probe_path%" exit /b 0
+set "probe_problem=the probe file %probe_path% was created but can't be found: its directory couldn't be listed (access denied, or the device isn't readable), so the file may still be there: remove it by hand"
+call :confirm_directory_readable probe_write_directory || exit /b 1
+set "probe_problem=the probe file %probe_path% was created, but then couldn't be found"
+exit /b 1
+
+:remove_probe_file
+rem Caller's scope: the file :create_probe_file made. Exit 1, with
+rem probe_problem, when it is still there or may be.
+del "%probe_path%" >nul 2>&1
+if exist "%probe_path%" (
+    set "probe_problem=the probe file %probe_path% couldn't be removed: remove it by hand"
+    exit /b 1
+)
+call :is_directory probe_write_directory && exit /b 0
+set "probe_problem=the probe file %probe_path% may still be there, to remove by hand: its directory can't be reached any more"
+exit /b 1
 
 :identify_destination_set
 rem Caller's scope. Work out the destination set from destination_given_path
@@ -2797,8 +2813,6 @@ set "destination_candidate_with_backslash=%destination_parent_with_backslash%"
 :identify_destination_set_state
 call :check_destination_set_state || exit /b 1
 call :refuse_linked_evidence_directory || exit /b 1
-call :refuse_destination_below_evidence_name || exit /b 1
-call :refuse_destination_inside_source_by_file_id || exit /b 1
 exit /b 0
 
 :refuse_linked_evidence_directory
@@ -2817,7 +2831,7 @@ if "%evidence_link_state%"=="unread" set "identify_problem=%destination_layout_r
 exit /b 1
 
 :inspect_evidence_link  pathVar
-rem Caller's scope: is a set's evidence directory a reparse point? Into
+rem Caller's scope: is an evidence directory a reparse point? Into
 rem evidence_link_state: linked, by the "l" at position 9 of its attributes
 rem (as :check_listed_link reads a link), unread (it exists and its
 rem attributes can't be read) or none (no reparse point, or no directory).
@@ -2833,340 +2847,6 @@ goto inspect_evidence_link_done
 call :is_directory evidence_link_path && set "evidence_link_state=unread"
 :inspect_evidence_link_done
 endlocal & set "evidence_link_state=%evidence_link_state%"
-exit /b 0
-
-:refuse_destination_below_evidence_name
-rem Caller's scope (:identify_destination_set, the set directory settled
-rem in destination_candidate_path). A raw source (S4) has no custody files
-rem above it for :refuse_directory_inside_set to find, so a destination
-rem inside raw evidence under another path for it (the share by its
-rem address and by its name, a subst drive) was taken as a new set and the
-rem copy ran into the source (round 15.9). The evidence directory's name
-rem is one identity a raw source has (the owner, 2026-10-28; its file ID is
-rem the other: :refuse_destination_inside_source_by_file_id, called next):
-rem a directory of that name above the destination set
-rem directory (its parent and up) refuses the destination; one that only
-rem shares the name is refused too, the reason given. The set directory
-rem itself isn't compared: D4 names a first copy's set directory after the
-rem evidence directory. String work only, no file system access, at most
-rem PATH_MAX_DEPTH levels (:inspect_next_name_ancestor).
-rem A raw master (:identify_source_set) is compared too: with no history and
-rem no run records, nothing above such a destination says it is in a set.
-rem Sets identify_problem and exits 1 on a refusal. Working variables
-rem below_name_*.
-if defined source_set_path call :holds_history_or_records source_set_with_backslash && exit /b 0
-if not "%run_kind%"=="copy" exit /b 0
-set "below_name_found="
-set "below_name_walk_done="
-set "below_name_path=%destination_candidate_path%"
-for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined below_name_walk_done call :inspect_next_name_ancestor
-if not defined below_name_found exit /b 0
-set "identify_problem=%destination_layout_rule_id%: the destination set directory (%destination_candidate_path%) is below a directory named like the source's evidence directory (%below_name_found%): it may be inside the source under another path, and nothing is written into evidence. Give a location outside it."
-exit /b 1
-
-:inspect_next_name_ancestor
-rem Caller's scope (:refuse_destination_below_evidence_name, and
-rem :compare_next_ancestor_with_source for the walk alone): one level up
-rem from below_name_path (a full path, so its parent is one too), compared
-rem by name with the evidence directory (as Windows compares names, case
-rem aside). At the root (the parent is the path itself) the walk is done.
-rem Straight lines: a percent value read inside a block would be the one
-rem from before :normalise_path ran (round 15.9, PROBE-STALE).
-set "normalise_path_input=%below_name_path%\.."
-call :normalise_path
-if /i "%normalise_path_result%"=="%below_name_path%" set "below_name_walk_done=1"
-if defined below_name_walk_done exit /b 0
-set "below_name_path=%normalise_path_result%"
-set "below_name_component="
-for %%A in ("%below_name_path%") do set "below_name_component=%%~nxA"
-if /i not "%below_name_component%"=="%evidence_directory_name%" exit /b 0
-set "below_name_found=%below_name_path%"
-set "below_name_walk_done=1"
-exit /b 0
-
-:refuse_destination_inside_source_by_file_id
-rem Caller's scope (:identify_destination_set, after the name rule above
-rem let the destination through). A route on which the source directory
-rem goes by another name (a subst letter or a share that starts at it)
-rem shows no name to match, and the copy ran into the source by each
-rem (round 15.17). So a raw source's file ID is compared
-rem with that of the destination set directory, once it exists, and of
-rem each directory above it (2.10.0; the owner, 2026-12-22). It is the same
-rem by every route to one directory (round 15.10), but IDs repeat across
-rem volumes: on a match the volume serial numbers decide
-rem (:compare_with_source_file_id). A match is refused, and so is one
-rem whose serial can't be told. A junction or a symbolic link on the way is
-rem refused too: its ID is the link's own, and what is above its target
-rem isn't seen from this path (workshop fullscreen-2; in round 15.17 a copy
-rem ran into the source through one). A link as the source is refused where
-rem the source is settled (:refuse_linked_raw_source). An ID that can't be
-rem read is a warning (source_containment_warning, listed by
-rem :check_environment). A volume mounted at a folder, on the way or as the
-rem source, is read by its own name, \\?\Volume{GUID}\: the folder's ID
-rem isn't the volume root's. It only reads. Not seen: a share or a letter
-rem that starts below the source directory, whose path never passes it. The
-rem walk is the name rule's (:inspect_next_name_ancestor), which has just
-rem shown that it reaches the root. Sets identify_problem and exits 1 on a
-rem refusal. Working variables inside_source_*.
-set "source_containment_warning="
-if defined source_set_path call :holds_history_or_records source_set_with_backslash && exit /b 0
-if not "%run_kind%"=="copy" exit /b 0
-set "inside_source_unread_path="
-call :read_file_id source_identity_path inside_source_source_id
-if not defined inside_source_source_id set "inside_source_unread_path=%source_path%"
-set "inside_source_found="
-set "inside_source_outcome=none"
-set "below_name_path=%destination_candidate_path%"
-set "below_name_walk_done="
-call :is_directory destination_candidate_with_backslash && call :compare_with_source_file_id
-for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined below_name_walk_done if not defined inside_source_found call :compare_next_ancestor_with_source
-if "%inside_source_outcome%"=="link" goto refuse_destination_inside_source_by_file_id_link
-if "%inside_source_outcome%"=="unread link" goto refuse_destination_inside_source_by_file_id_unread_link
-if "%inside_source_outcome%"=="same" goto refuse_destination_inside_source_by_file_id_same
-if "%inside_source_outcome%"=="unknown" goto refuse_destination_inside_source_by_file_id_unknown
-if not defined inside_source_unread_path exit /b 0
-set "source_containment_warning=Whether the destination is inside the source under another path couldn't be fully checked: the file ID of %inside_source_unread_path% couldn't be read. The directories' names were compared."
-exit /b 0
-:refuse_destination_inside_source_by_file_id_same
-set "identify_problem=%destination_layout_rule_id%: the destination set directory (%destination_candidate_path%) is inside the source, or is the source, under another path: %inside_source_found% has the file ID and the volume serial number of %source_path%. Nothing is written into evidence. Give a location outside it."
-exit /b 1
-:refuse_destination_inside_source_by_file_id_unknown
-set "identify_problem=%destination_layout_rule_id%: whether the destination set directory (%destination_candidate_path%) is inside the source under another path couldn't be told: %inside_source_found% has the file ID of %source_path%, and whether they are on one volume couldn't be told from its serial number. Nothing is written into evidence: it is refused."
-exit /b 1
-:refuse_destination_inside_source_by_file_id_link
-set "identify_problem=%destination_layout_rule_id%: whether the destination set directory (%destination_candidate_path%) is inside the source couldn't be told: %inside_source_found% is a junction or a symbolic link, and the directories above its target can't be compared with the source. Nothing is written into evidence: it is refused. Give the directory's own path, not one through the link."
-exit /b 1
-:refuse_destination_inside_source_by_file_id_unread_link
-set "identify_problem=%destination_layout_rule_id%: whether the destination set directory (%destination_candidate_path%) is inside the source couldn't be told: %inside_source_found% is a reparse point, and whether it is a junction or a symbolic link couldn't be read. Nothing is written into evidence: it is refused. Give the directory's own path."
-exit /b 1
-
-:refuse_linked_raw_source
-rem Caller's scope (:identify_source_set, S4: source_path set). A junction
-rem or a symbolic link given as the source of a copy is refused: its file
-rem ID is the link's own (workshop fullscreen-2), so no directory above a
-rem destination could match it. source_identity_path is what
-rem :refuse_destination_inside_source_by_file_id reads the source's file ID
-rem and serial number by: its path, or a mounted volume's own name. Sets
-rem identify_problem and exits 1 on a refusal.
-if not "%run_kind%"=="copy" exit /b 0
-set "source_identity_path=%source_path%"
-call :read_link_kind source_path source_link_kind
-if defined link_volume_path set "source_identity_path=%link_volume_path%"
-if "%source_link_kind%"=="link" goto refuse_linked_raw_source_link
-if not "%source_link_kind%"=="unread" exit /b 0
-set "identify_problem=S4: the source (%source_path%) is a reparse point, and whether it is a junction or a symbolic link couldn't be read, so a destination inside it couldn't be told by its file ID. It is refused. Give the directory's own path."
-exit /b 1
-:refuse_linked_raw_source_link
-set "identify_problem=S4: the source (%source_path%) is a junction or a symbolic link: its file ID is the link's own, so a destination inside its target couldn't be told by it. It is refused. Give the directory's own path."
-exit /b 1
-
-:compare_next_ancestor_with_source
-rem Caller's scope (:refuse_destination_inside_source_by_file_id): one
-rem level up, compared. Straight lines, as in the walk it calls.
-call :inspect_next_name_ancestor
-if defined below_name_walk_done exit /b 0
-call :compare_with_source_file_id
-exit /b 0
-
-:compare_with_source_file_id
-rem Caller's scope (:refuse_destination_inside_source_by_file_id): the
-rem directory in below_name_path against the source. A finding that
-rem refuses names it in inside_source_found, with inside_source_outcome:
-rem link or "unread link" (:read_link_kind), same (the source's file ID and
-rem volume serial number), unknown (its file ID, and a serial that can't be
-rem told). Serials that differ settle it only where neither path passes a
-rem reparse point: past one, DIR gives the serial of the volume the path
-rem starts on, not the target's (workshop fullscreen-2). A mounted volume
-rem is read by its own name. An ID that can't be read doesn't refuse:
-rem inside_source_unread_path, the first one.
-call :read_link_kind below_name_path inside_source_link_kind
-if "%inside_source_link_kind%"=="link" set "inside_source_outcome=link"
-if "%inside_source_link_kind%"=="unread" set "inside_source_outcome=unread link"
-if not "%inside_source_outcome%"=="none" goto compare_with_source_file_id_found
-if not defined inside_source_source_id exit /b 0
-set "inside_source_identity_path=%below_name_path%"
-if defined link_volume_path set "inside_source_identity_path=%link_volume_path%"
-call :read_file_id inside_source_identity_path inside_source_ancestor_id
-if not defined inside_source_ancestor_id if not defined inside_source_unread_path set "inside_source_unread_path=%below_name_path%"
-if not defined inside_source_ancestor_id exit /b 0
-if /i not "%inside_source_ancestor_id%"=="%inside_source_source_id%" exit /b 0
-set "inside_source_outcome=unknown"
-call :read_directory_volume_serial source_identity_path inside_source_source_serial
-call :read_directory_volume_serial inside_source_identity_path inside_source_ancestor_serial
-if not defined inside_source_source_serial goto compare_with_source_file_id_found
-if not defined inside_source_ancestor_serial goto compare_with_source_file_id_found
-if /i "%inside_source_ancestor_serial%"=="%inside_source_source_serial%" set "inside_source_outcome=same"
-if "%inside_source_outcome%"=="same" goto compare_with_source_file_id_found
-call :path_passes_reparse_point source_identity_path && goto compare_with_source_file_id_found
-call :path_passes_reparse_point inside_source_identity_path && goto compare_with_source_file_id_found
-set "inside_source_outcome=none"
-exit /b 0
-:compare_with_source_file_id_found
-set "inside_source_found=%below_name_path%"
-exit /b 0
-
-:read_link_kind  pathVar  outVar
-rem What kind of reparse point a directory is ("fsutil reparsepoint query",
-rem no admin needed; its forms: workshop fullscreen-2): link (a junction or
-rem a symbolic link), mounted volume (a volume mounted at a folder), other
-rem (another tag, e.g. cloud files or deduplication: no link), none, or
-rem unread (the "l" at position 9 of its attributes says it is one, and
-rem fsutil can't read it). The first line ends in the tag in any language.
-rem A junction and a mounted volume share one tag: the substitute name, the
-rem first line with a "?", is \??\Volume{GUID}\ and nothing more for a
-rem mounted volume, whose own name goes into link_volume_path (empty for
-rem any other kind); anything else is taken for a link. Asked of every path,
-rem not only where "l" is set: a subst letter can stand for a junction.
-rem Delayed expansion off: "!" and "%" in a path stay.
-setlocal DisableDelayedExpansion
-set "link_kind=none"
-set "link_volume_path="
-call :path_for_fsutil %~1 link_path
-"%tool_fsutil%" reparsepoint query "%link_path%" >"%temp_directory_probe%" 2>nul <nul || goto read_link_kind_failed
-set "link_kind=unread"
-set "reparse_line_read="
-set "reparse_tag="
-for /f "usebackq tokens=*" %%L in ("%temp_directory_probe%") do if not defined reparse_line_read (
-    set "reparse_line_read=1"
-    for %%T in (%%L) do set "reparse_tag=%%T"
-)
-if not defined reparse_tag goto read_link_kind_done
-if /i not "%reparse_tag:~0,2%"=="0x" goto read_link_kind_done
-set "link_kind=other"
-if /i "%reparse_tag%"=="0xa000000c" set "link_kind=link"
-if /i not "%reparse_tag%"=="0xa0000003" goto read_link_kind_done
-set "link_kind=link"
-set "reparse_target="
-for /f "usebackq tokens=1* delims=?" %%A in ("%temp_directory_probe%") do if not defined reparse_target set "reparse_target=%%B"
-if not defined reparse_target goto read_link_kind_done
-if /i not "%reparse_target:~0,8%"=="\Volume{" goto read_link_kind_done
-if not "%reparse_target:~44%"=="}\" goto read_link_kind_done
-set "link_kind=mounted volume"
-set "link_volume_path=\\?%reparse_target%"
-goto read_link_kind_done
-:read_link_kind_failed
-call :copy_variable %~1 link_path
-set "link_attributes="
-for %%A in ("%link_path%") do set "link_attributes=%%~aA"
-if not defined link_attributes goto read_link_kind_done
-if "%link_attributes:~8,1%"=="l" set "link_kind=unread"
-:read_link_kind_done
-endlocal & set "%~2=%link_kind%" & set "link_volume_path=%link_volume_path%"
-exit /b 0
-
-:path_passes_reparse_point  pathVar
-rem Exit 0 if a directory of the path, itself included, is a link, a
-rem mounted volume or a reparse point whose kind can't be read
-rem (:read_link_kind), or if the walk up to the root (at most
-rem PATH_MAX_DEPTH levels) can't be finished. A mounted volume's own name
-rem passes none. Delayed expansion off: "!" and "%" in a path stay.
-setlocal DisableDelayedExpansion
-call :copy_variable %~1 passes_path
-if /i "%passes_path:~0,11%"=="\\?\Volume{" (endlocal & exit /b 1)
-set "passes_reparse_point="
-set "passes_walk_done="
-for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined passes_walk_done call :inspect_next_reparse_point
-if not defined passes_walk_done set "passes_reparse_point=1"
-if defined passes_reparse_point (endlocal & exit /b 0)
-endlocal & exit /b 1
-
-:inspect_next_reparse_point
-rem Caller's scope (:path_passes_reparse_point): passes_path, then one
-rem level up. Straight lines, as in :inspect_next_name_ancestor.
-call :read_link_kind passes_path passes_link_kind
-if not "%passes_link_kind%"=="none" if not "%passes_link_kind%"=="other" set "passes_reparse_point=1"
-set "normalise_path_input=%passes_path%\.."
-call :normalise_path || set "passes_reparse_point=1"
-if defined passes_reparse_point set "passes_walk_done=1"
-if defined passes_walk_done exit /b 0
-if /i "%normalise_path_result%"=="%passes_path%" set "passes_walk_done=1"
-set "passes_path=%normalise_path_result%"
-exit /b 0
-
-:path_for_fsutil  pathVar  outVar
-rem A path as fsutil takes it inside quotes: without a trailing backslash
-rem (it reads \" as a quote in the path), but for a drive root's and a
-rem mounted volume's own name's, which is doubled (workshop fullscreen-2).
-rem Delayed expansion off: "!" and "%" in a path stay.
-setlocal DisableDelayedExpansion
-call :copy_variable %~1 fsutil_path
-if "%fsutil_path:~-1%"=="\" set "fsutil_path=%fsutil_path:~0,-1%"
-if "%fsutil_path:~1%"==":" set "fsutil_path=%fsutil_path%\\"
-if /i "%fsutil_path:~0,11%"=="\\?\Volume{" set "fsutil_path=%fsutil_path%\\"
-endlocal & set "%~2=%fsutil_path%"
-exit /b 0
-
-:read_file_id  pathVar  outVar
-rem The file ID of a directory ("fsutil file queryfileid", no admin
-rem needed; round 15.10), or empty. Its one line ends in the ID in any
-rem language: 0x and 32 hex digits, or 16 on FAT32 where a share gives 32
-rem for the same directory, so the leading zeros go. Only a zero exit code
-rem and hex digits count. An ID of zeros is a FAT32 or exFAT root's
-rem (workshop fullscreen-2): "0" for a drive's or a share's root, no ID for
-rem any other directory. Delayed expansion off: "!" and "%" in a path stay.
-setlocal DisableDelayedExpansion
-set "file_id="
-call :copy_variable %~1 file_id_directory
-call :path_for_fsutil file_id_directory file_id_path
-"%tool_fsutil%" file queryfileid "%file_id_path%" >"%temp_directory_probe%" 2>nul <nul || goto read_file_id_done
-for /f "usebackq tokens=*" %%L in ("%temp_directory_probe%") do for %%T in (%%L) do set "file_id=%%T"
-if not defined file_id goto read_file_id_done
-if /i not "%file_id:~0,2%"=="0x" (set "file_id=" & goto read_file_id_done)
-set "file_id=%file_id:~2%"
-rem The "x" in front keeps a ";" from starting the line (FOR /F skips one).
-for /f "delims=x0123456789abcdefABCDEF" %%X in ("x%file_id%") do set "file_id="
-if not defined file_id goto read_file_id_done
-set "file_id_digits=%file_id%"
-set "file_id="
-for /f "tokens=* delims=0" %%X in ("%file_id_digits%") do set "file_id=%%X"
-if not defined file_id call :is_volume_root file_id_directory && set "file_id=0"
-:read_file_id_done
-endlocal & set "%~2=%file_id%"
-exit /b 0
-
-:read_directory_volume_serial  pathVar  outVar
-rem The serial number (XXXX-XXXX) of the volume a directory is on, or empty,
-rem from the second line of DIR's heading, its last word in any language:
-rem DIR prints it for a network path too, the same as VOL by a letter (round
-rem 15.10), but past a junction, a symbolic link or a mounted volume it is
-rem that of the volume the path starts on (workshop fullscreen-2). DIR is
-rem asked for a name that isn't there, so nothing is listed; a drive root
-rem is read by VOL, whose second line is the same. Neither can read a
-rem mounted volume's own name, for which "fsutil fsinfo volumeinfo" has the
-rem number on its second line too, as 0x and hex digits.
-rem Delayed expansion off: "!" and "%" in a path stay.
-setlocal DisableDelayedExpansion
-set "directory_serial="
-call :copy_variable %~1 serial_directory
-if /i "%serial_directory:~0,11%"=="\\?\Volume{" goto read_directory_volume_serial_mounted
-if not "%serial_directory:~-1%"=="\" set "serial_directory=%serial_directory%\"
-call :is_drive_root serial_directory && goto read_directory_volume_serial_root
-dir /a "%serial_directory%%PROBE_FILE_PREFIX%%RANDOM%%RANDOM%.tmp" >"%temp_directory_probe%" 2>nul
-goto read_directory_volume_serial_line
-:read_directory_volume_serial_root
-vol %serial_directory:~0,2% >"%temp_directory_probe%" 2>nul
-goto read_directory_volume_serial_line
-:read_directory_volume_serial_mounted
-call :path_for_fsutil serial_directory serial_directory
-"%tool_fsutil%" fsinfo volumeinfo "%serial_directory%" >"%temp_directory_probe%" 2>nul <nul || goto read_directory_volume_serial_done
-:read_directory_volume_serial_line
-set "serial_line_read="
-for /f "usebackq skip=1 tokens=*" %%L in ("%temp_directory_probe%") do if not defined serial_line_read (
-    set "serial_line_read=1"
-    for %%T in (%%L) do set "directory_serial=%%T"
-)
-if not defined directory_serial goto read_directory_volume_serial_done
-if /i not "%directory_serial:~0,2%"=="0x" goto read_directory_volume_serial_form
-set "directory_serial=00000000%directory_serial:~2%"
-set "directory_serial=%directory_serial:~-8,4%-%directory_serial:~-4%"
-:read_directory_volume_serial_form
-for /f "delims=x-0123456789abcdefABCDEF" %%X in ("x%directory_serial%") do set "directory_serial="
-if not defined directory_serial goto read_directory_volume_serial_done
-if not "%directory_serial:~4,1%"=="-" (set "directory_serial=" & goto read_directory_volume_serial_done)
-if "%directory_serial:~8,1%"=="" (set "directory_serial=" & goto read_directory_volume_serial_done)
-if not "%directory_serial:~9%"=="" set "directory_serial="
-:read_directory_volume_serial_done
-endlocal & set "%~2=%directory_serial%"
 exit /b 0
 
 :check_destination_set_state
@@ -3574,9 +3254,11 @@ exit /b 0
 rem (:init_run, a copy run) The destination set directory, made if it
 rem isn't there. A check's is the set itself; a relocation's is made by
 rem the move (:relocate_set): making it first would put the moved set
-rem inside it.
-call :is_directory destination_set_with_backslash || mkdir "%destination_set_path%" >nul 2>&1
+rem inside it. destination_set_directory_made: this run made it.
 call :is_directory destination_set_with_backslash && exit /b 0
+mkdir "%destination_set_path%" >nul 2>&1
+call :is_directory destination_set_with_backslash && set "destination_set_directory_made=1"
+if defined destination_set_directory_made exit /b 0
 set "abort_reason=The destination set directory (%destination_set_path%) couldn't be created. Usual causes: access denied, a disk that is full or write-protected, a network share or a device gone. Nothing was copied, and no record was written."
 exit /b 1
 
@@ -4595,7 +4277,6 @@ call :check_realtime_scanning
 call :finish_latest_release_check
 if defined latest_release_warning call :add_warning latest_release_warning
 if defined source_link_warning call :add_warning source_link_warning
-if defined source_containment_warning call :add_warning source_containment_warning
 set "destination_volume_directory=%destination_path%"
 if "%run_mode%"=="forensic" set "destination_volume_directory=%destination_set_path%"
 call :describe_volume "%source_path:~0,2%" header_source_volume source_filesystem source_volume_serial source_volume_label_and_filesystem source_network_remote
@@ -5227,7 +4908,10 @@ rem one per file) into copy_pass_<pass>_total, and the bytes they hold
 rem (the Copied column of the summary's Bytes row, :read_robocopy_summary)
 rem into copy_pass_<pass>_bytes, for :check_destination_free_space; both
 rem "unknown" when the listing failed (robocopy exit 8 or more; the pass
-rem then runs whatever it holds). The count lets :run_copy_pass skip a pass
+rem then runs whatever it holds). How far the source was listed goes into
+rem copy_pass_<pass>_listing: whole; partial (exit 8 to 15: some of it
+rem couldn't be read); or failed (no summary, or robocopy failed). A probe
+rem file it names sets probe_listed. The count lets :run_copy_pass skip a pass
 rem with nothing to copy in its class (a pass over 100,000 small files that
 rem copies none of them costs about a millisecond per file: workshop,
 rem 2026-10-18) and gives the live display its total. With the live
@@ -5251,12 +4935,19 @@ endlocal & set "count_copy_pass_files_exit_code=%list_exit_code%"
 set "copy_pass_%~1_total=unknown"
 set "copy_pass_%~1_bytes=unknown"
 set "copy_pass_%~1_progress=files"
-if %count_copy_pass_files_exit_code% geq 8 goto count_copy_pass_files_done
+set "copy_pass_%~1_listing=failed"
+if defined probe_path "%tool_find%" /i "%probe_name%" <"%temp_robocopy_unicode_output%" >nul 2>&1 && set "probe_listed=1"
+if %count_copy_pass_files_exit_code% geq 16 goto count_copy_pass_files_done
 call :is_robocopy_exit_code_in_range count_copy_pass_files_exit_code || goto count_copy_pass_files_done
+type "%temp_robocopy_unicode_output%" >"%temp_copy_pass_listing%" 2>nul
+set "count_copy_pass_files_has_summary="
+call :read_robocopy_summary temp_copy_pass_listing && set "count_copy_pass_files_has_summary=1"
+if defined count_copy_pass_files_has_summary set "copy_pass_%~1_listing=partial"
+if %count_copy_pass_files_exit_code% geq 8 goto count_copy_pass_files_done
+if defined count_copy_pass_files_has_summary set "copy_pass_%~1_listing=whole"
 "%tool_find%" /c /i "%source_with_backslash%" <"%temp_robocopy_unicode_output%" >"%temp_count%" 2>nul
 for /f "usebackq" %%N in ("%temp_count%") do set "copy_pass_%~1_total=%%N"
-type "%temp_robocopy_unicode_output%" >"%temp_copy_pass_listing%" 2>nul
-call :read_robocopy_summary temp_copy_pass_listing && call :keep_copy_pass_bytes %~1
+if defined count_copy_pass_files_has_summary call :keep_copy_pass_bytes %~1
 if not "%dashboard_mode%"=="live" goto count_copy_pass_files_done
 call :copy_variable PASS_%~1_PROGRESS count_copy_pass_files_progress
 if /i not "%count_copy_pass_files_progress%"=="bytes" goto count_copy_pass_files_done
@@ -5295,9 +4986,81 @@ rem the source's largest files against it (:check_destination_free_space):
 rem exit 1 with abort_reason when the copy can't fit, so the run stops
 rem before the header and before anything is copied; a finding that is only
 rem a warning goes into the header's Warnings. Until 2.8.0 the passes were
-rem counted at the copy step, under the live display.
+rem counted at the copy step, under the live display. In a forensic run a
+rem probe file lies in the destination set directory while the source is
+rem listed (:refuse_destination_inside_source); its path is written down
+rem for the instance that cleans up after Ctrl+C.
+if not "%run_mode%"=="forensic" goto prepare_copy_passes_listings
+call :create_probe_file destination_set_with_backslash || goto prepare_copy_passes_no_probe
+call :save_display_state checks
+:prepare_copy_passes_listings
 for %%P in (%COPY_PASSES%) do call :count_copy_pass_files %%P
+if "%run_mode%"=="forensic" call :refuse_destination_inside_source || exit /b 1
 call :check_destination_free_space || exit /b 1
+exit /b 0
+:prepare_copy_passes_no_probe
+set "abort_reason=Whether the destination set directory (%destination_set_path%) is inside the source (%source_path%) under another path couldn't be told: %probe_problem%. Nothing was copied."
+exit /b 1
+
+:refuse_destination_inside_source
+rem Caller's scope (:prepare_copy_passes, the source listed for every pass
+rem with the probe file in the destination set directory). Named in a
+rem listing, the destination is inside the source, or is the source, by
+rem whatever route: a subst letter, a share that starts at it or below it, a
+rem mount folder, a junction, a symbolic link, a source that is a link
+rem itself (2.11.0; owner, 2026-12-23; workshop startscreen-1). The copy
+rem would read what it writes. A path that shows it was refused at the
+rem question (:paths_overlap), before anything was written. The probe file
+rem goes first, then the set directory if this run made it, and the reason
+rem says so: they may have been in evidence. Not named, the listings must
+rem prove it: one that failed stops the run, as does a probe file that may
+rem still be there; one that couldn't read part of the source is a warning,
+rem since the copy fails on that part too. Not seen: a volume mounted below
+rem the source, which robocopy doesn't enter, so the copy doesn't read it
+rem either. Exit 1 with abort_reason.
+set "inside_source_file_text=The probe file (%probe_path%, empty) has been removed."
+set "inside_source_probe_left="
+call :remove_probe_file || set "inside_source_probe_left=1"
+if defined inside_source_probe_left set "inside_source_file_text=Left to do: %probe_problem%."
+set "probe_path="
+call :save_display_state checks
+if defined probe_listed goto refuse_destination_inside_source_listed
+if defined inside_source_probe_left goto refuse_destination_inside_source_unknown
+set "inside_source_listing=whole"
+for %%P in (%COPY_PASSES%) do call :note_listing_of_source %%P
+if "%inside_source_listing%"=="whole" exit /b 0
+if "%inside_source_listing%"=="failed" goto refuse_destination_inside_source_unknown
+set "msg=Part of the source couldn't be listed, so whether the destination is inside that part under another path couldn't be told. The rest of the source was checked."
+call :add_warning msg
+exit /b 0
+:refuse_destination_inside_source_listed
+call :remove_destination_set_directory_made
+set "inside_source_time_text=The last-modified time of its directory may have changed."
+if defined destination_set_directory_made set "inside_source_time_text=The last-modified time of the directory above may have changed."
+set "abort_reason=The destination set directory (%destination_set_path%) is inside the source (%source_path%), or is the source, under another path: a probe file written there was named when the source was listed. Nothing was copied. %inside_source_file_text%%inside_source_directory_text% %inside_source_time_text%"
+exit /b 1
+:refuse_destination_inside_source_unknown
+call :remove_destination_set_directory_made
+set "abort_reason=Whether the destination set directory (%destination_set_path%) is inside the source (%source_path%) under another path couldn't be told (usual causes: the source or the destination can't be reached or listed any more, access denied, a full temporary directory). Nothing was copied. %inside_source_file_text%%inside_source_directory_text%"
+exit /b 1
+
+:note_listing_of_source  passId
+rem Caller's scope (:refuse_destination_inside_source): the worst of the
+rem passes' listings into inside_source_listing (whole, partial, failed).
+call :copy_variable copy_pass_%~1_listing pass_listing
+if "%pass_listing%"=="whole" exit /b 0
+if "%inside_source_listing%"=="failed" exit /b 0
+set "inside_source_listing=%pass_listing%"
+exit /b 0
+
+:remove_destination_set_directory_made
+rem Caller's scope (:refuse_destination_inside_source): the set directory,
+rem if this run made it and it is still empty (rd removes nothing else).
+rem inside_source_directory_text says what became of it, or is empty.
+set "inside_source_directory_text="
+if not defined destination_set_directory_made exit /b 0
+set "inside_source_directory_text= The set directory made for this run couldn't be removed, or can't be reached any more: remove it by hand."
+rd "%destination_set_path%" >nul 2>&1 && set "inside_source_directory_text= The set directory made for this run has been removed."
 exit /b 0
 
 :check_destination_free_space
@@ -7898,6 +7661,8 @@ rem :save_robocopy_unicode_output's, leaves out a line cmd can't carry.
 rem Exit 1 if the listing couldn't be read, or the out file doesn't hold as
 rem many lines (TEMP full): a caller that didn't know would take a file left
 rem out for one that isn't there, or, in the metadata check, that matches.
+rem Both are counted through a pipe: a listing of no file is one empty line,
+rem which FIND counts as none when it reads the file by "<".
 setlocal DisableDelayedExpansion
 call :copy_variable %~1 listing_out_file
 set "listing_cut_short="
@@ -7906,7 +7671,7 @@ set "listing_lines_saved="
 type "%temp_robocopy_unicode_output%" >"%listing_out_file%" 2>nul || set "listing_cut_short=1"
 type "%temp_robocopy_unicode_output%" 2>nul | "%tool_find%" /c /v "" >"%temp_count%"
 for /f "usebackq" %%N in ("%temp_count%") do set "listing_lines_made=%%N"
-"%tool_find%" /c /v "" <"%listing_out_file%" >"%temp_count%" 2>nul
+type "%listing_out_file%" 2>nul | "%tool_find%" /c /v "" >"%temp_count%"
 for /f "usebackq" %%N in ("%temp_count%") do set "listing_lines_saved=%%N"
 if not "%listing_lines_made%"=="%listing_lines_saved%" set "listing_cut_short=1"
 del "%temp_robocopy_unicode_output%" >nul 2>&1
@@ -8379,8 +8144,8 @@ rem compared as the share's path (2.9.0, round 15.8: Z:\Set and
 rem \\srv\ert\Set are one directory), and overlap_mapping_note then names
 rem the mapping for the refusal (cleared when there is none). Not resolved
 rem here: a share under two names, two shares on one directory, a subst
-rem drive, a junction. :probe_same_directory proves the case that matters
-rem most, the same directory, by any route.
+rem drive, a junction. :probe_same_directory finds the same directory by
+rem any route, :refuse_destination_inside_source one inside the source.
 setlocal DisableDelayedExpansion
 set "overlap_mapping_note="
 set "overlap_first_resolved=%overlap_first_with_backslash%"
@@ -10954,6 +10719,7 @@ set "display_state_stamp=%run_utc_stamp%"
 set "display_state_destination=%destination_with_backslash%"
 set "display_state_moved_from=%relocate_from_path%"
 set "display_state_moved_to=%relocate_target_path%"
+set "display_state_probe_path=%probe_path%"
 (set display_state_ >"%display_directory%\state_new.tmp") 2>nul
 move /y "%display_directory%\state_new.tmp" "%display_directory%\state.tmp" >nul 2>&1
 exit /b 0
@@ -11030,8 +10796,8 @@ endlocal & exit /b 0
 :read_display_state
 rem Caller's scope (:finish_display_run): state.tmp's values, each only into
 rem the variable of its own name.
-for %%N in (phase run_kind run_name stamp destination moved_from moved_to) do set "display_state_%%N="
-if exist "%display_directory%\state.tmp" for /f "usebackq tokens=1,* delims==" %%A in ("%display_directory%\state.tmp") do for %%N in (phase run_kind run_name stamp destination moved_from moved_to) do if "%%A"=="display_state_%%N" set "display_state_%%N=%%B"
+for %%N in (phase run_kind run_name stamp destination moved_from moved_to probe_path) do set "display_state_%%N="
+if exist "%display_directory%\state.tmp" for /f "usebackq tokens=1,* delims==" %%A in ("%display_directory%\state.tmp") do for %%N in (phase run_kind run_name stamp destination moved_from moved_to probe_path) do if "%%A"=="display_state_%%N" set "display_state_%%N=%%B"
 if defined display_state_run_kind set "run_kind=%display_state_run_kind%"
 exit /b 0
 
@@ -11041,9 +10807,11 @@ rem again (:set_temp_file_names, :init_run's staging directory), then
 rem :cleanup_temp, tried until robocopy has let go of its output (it may
 rem finish the files in flight after Ctrl+C), DASHBOARD_HELPER_WAIT_SECONDS
 rem at most. The staging directory stays while it holds anything: the log
-rem as far as it got.
+rem as far as it got. A probe file still in the destination goes too
+rem (:prepare_copy_passes).
 set "log_staged_path="
 if not defined display_state_run_name exit /b 0
+if defined display_state_probe_path del "%display_state_probe_path%" >nul 2>&1
 call :choose_temp_dir || exit /b 0
 set "temp_path_prefix=%temp_dir%\%TOOL_NAME%_%display_state_run_name%"
 call :set_temp_file_names
