@@ -3647,7 +3647,6 @@ set "temp_dashboard_lists=%display_file_prefix%dashboard_lists.tmp"
 set "temp_dashboard_count=%display_file_prefix%dashboard_count.tmp"
 set "temp_dashboard_copy_frame=%display_file_prefix%dashboard_copy_frame.tmp"
 set "temp_dashboard_list_tail=%display_file_prefix%dashboard_list_tail.tmp"
-set "temp_dashboard_copy_tail=%display_file_prefix%dashboard_copy_tail.tmp"
 set "temp_dashboard_started_lines=%display_file_prefix%dashboard_started_lines.tmp"
 set "temp_dashboard_error_lines=%display_file_prefix%dashboard_error_lines.tmp"
 set "temp_dashboard_size=%display_file_prefix%dashboard_size.tmp"
@@ -5229,9 +5228,8 @@ rem 2026-10-18) and gives the live display its total. With the live
 rem display, for a pass whose
 rem PASS_<id>_PROGRESS is bytes, each file's path and the bytes up to its
 rem end are kept in listing order, which is
-rem the order robocopy /mt:1 copies them in, as copy_pass_<pass>_file_<n>_name,
-rem _name_length and _cumulative_bytes, and copy_pass_<pass>_progress says
-rem bytes; a pass of
+rem the order robocopy /mt:1 copies them in, as copy_pass_<pass>_file_<n>_name
+rem and _cumulative_bytes, and copy_pass_<pass>_progress says bytes; a pass of
 rem more than DASHBOARD_BYTES_TABLE_MAX_FILES files is shown by files. The
 rem listing is read with delayed expansion off, so "!" in a path survives.
 rem Caller's scope.
@@ -5481,9 +5479,8 @@ rem rows have a second token too): once as many files as the listing
 rem counted are in the table, the rest of the lines are the summary. The
 rem bytes up to the file's end are added up in two parts, whole millions
 rem and the rest (set /a is 32-bit), and kept as one digit string. A path
-rem over 4,000 characters is kept as "?", which no line of robocopy's
-rem matches: its own line could pass cmd's 8,191 characters, which ends the
-rem script (issue 81).
+rem over 4,000 characters is kept as "?": the line that keeps it could pass
+rem cmd's 8,191 characters, which ends the script (issue 81).
 if not "%count_copy_pass_files_path:~4000,1%"=="" set "count_copy_pass_files_path=?"
 if %count_copy_pass_files_index% geq %count_copy_pass_files_total% exit /b 0
 set /a "count_copy_pass_files_index+=1"
@@ -5494,9 +5491,7 @@ set /a "count_copy_pass_files_cumulative_mb+=count_copy_pass_files_mb, count_cop
 if %count_copy_pass_files_cumulative_rest% geq 1000000 set /a "count_copy_pass_files_cumulative_mb+=1, count_copy_pass_files_cumulative_rest-=1000000"
 set "count_copy_pass_files_cumulative_bytes=000000%count_copy_pass_files_cumulative_rest%"
 set "count_copy_pass_files_cumulative_bytes=%count_copy_pass_files_cumulative_mb%%count_copy_pass_files_cumulative_bytes:~-6%"
-call :strlen count_copy_pass_files_path count_copy_pass_files_path_length
 for %%N in (%count_copy_pass_files_index%) do set "copy_pass_%~1_file_%%N_name=%count_copy_pass_files_path%"
-for %%N in (%count_copy_pass_files_index%) do set "copy_pass_%~1_file_%%N_name_length=%count_copy_pass_files_path_length%"
 for %%N in (%count_copy_pass_files_index%) do set "copy_pass_%~1_file_%%N_cumulative_bytes=%count_copy_pass_files_cumulative_bytes%"
 exit /b 0
 
@@ -9375,7 +9370,7 @@ setlocal EnableDelayedExpansion
 for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
-if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
+if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 rem The staging directories go only if empty: if they still hold records,
@@ -11228,15 +11223,14 @@ exit /b 0
 rem Caller's scope (the display helper, delayed expansion off). Which pass
 rem runs (temp_dashboard_pass: "<pass> running" or "<pass> copied") and how
 rem far it is, from robocopy's log as it is written. Files done: a pass run
-rem without /np (PASS_<id>_PERCENTAGES) by the files robocopy has started
-rem (:dashboard_count_started_files), any other pass by the lines that name
-rem the source (:dashboard_count_listed_files); never more than the pass's
-rem total. A pass without /np also gives the percentage of the file in
-rem progress (:dashboard_read_copy_percentage). ERROR lines (each holds
-rem "(0x", in any language): counted, and the last one read only when there
-rem is one. A count that can't be read leaves the display as it was. The
-rem helper's counts go to its own file (temp_dashboard_count), never to the
-rem one the first instance uses at the same time.
+rem without /np (PASS_<id>_PERCENTAGES) by the files robocopy has started,
+rem with the percentage of the last of them (:dashboard_read_started_files),
+rem any other pass by the lines that name the source
+rem (:dashboard_count_listed_files); never more than the pass's total. ERROR
+rem lines (each holds "(0x", in any language): counted, and the last one read
+rem only when there is one. A count that can't be read leaves the display as
+rem it was. The helper's counts go to its own file (temp_dashboard_count),
+rem never to the one the first instance uses at the same time.
 set "dashboard_copy_pass_line="
 if exist "%temp_dashboard_pass%" set /p "dashboard_copy_pass_line=" <"%temp_dashboard_pass%"
 if not defined dashboard_copy_pass_line exit /b 0
@@ -11265,18 +11259,9 @@ set "dashboard_copy_error_lines="
 for /f "usebackq" %%N in ("%temp_dashboard_count%") do set "dashboard_copy_error_lines=%%N"
 if not defined dashboard_copy_error_lines exit /b 0
 set "dashboard_copy_files_done="
-set "dashboard_copy_files_started="
-if /i "%dashboard_copy_pass_percentages%"=="yes" (call :dashboard_count_started_files) else call :dashboard_count_listed_files
-if not defined dashboard_copy_files_done exit /b 0
 set "dashboard_copy_percent_of_file=0"
-set "dashboard_copy_tail_in_progress="
-if /i "%dashboard_copy_pass_percentages%"=="yes" call :dashboard_read_copy_percentage
-rem A pass without /np whose log's last line holds no progress has no file
-rem in progress (the last one finished, or one failed): every file started
-rem is done (round 12.4: the detail read "File 3 of 3 (0 %)" at the end).
-rem A bytes pass then finds the files done by name (:dashboard_find_files_done).
-if /i "%dashboard_copy_pass_percentages%"=="yes" if not defined dashboard_copy_tail_in_progress set "dashboard_copy_files_done=%dashboard_copy_files_started%"
-if /i "%dashboard_copy_pass_percentages%"=="yes" if "%dashboard_copy_pass_progress%"=="bytes" call :dashboard_find_files_done
+if /i "%dashboard_copy_pass_percentages%"=="yes" (call :dashboard_read_started_files) else call :dashboard_count_listed_files
+if not defined dashboard_copy_files_done exit /b 0
 if %dashboard_copy_files_done% lss 0 set "dashboard_copy_files_done=0"
 if %dashboard_copy_files_done% gtr %dashboard_copy_total% set "dashboard_copy_files_done=%dashboard_copy_total%"
 call :dashboard_read_copy_errors
@@ -11301,21 +11286,28 @@ set "dashboard_copy_total_var=dashboard_copy_bar_total"
 set "dashboard_copy_detail=All %dashboard_copy_total% files of this pass copied; writing robocopy's log"
 exit /b 0
 
-:dashboard_count_started_files
-rem Caller's scope (:dashboard_read_copy_progress), a pass run without /np:
-rem robocopy starts each file's progress on that file's own line ("  0%  ",
-rem then a fragment per step, each ending in "%" and two spaces), so the
-rem lines holding "%  " are the files started; the last of them is in
-rem progress, the others are done. Lines of files the pass's size filter
-rem skips (/v lists them) carry no percentage, so they don't count (round
-rem 12.2: counting every line that names the source ran a file ahead).
-rem A path holding "%  " in a skipped line would count; display only.
-set "dashboard_count_started_files_value="
-"%tool_find%" /c "%%  " <"%temp_robocopy_unicode_output%" >"%temp_dashboard_count%" 2>nul
-for /f "usebackq" %%N in ("%temp_dashboard_count%") do set "dashboard_count_started_files_value=%%N"
-if not defined dashboard_count_started_files_value exit /b 0
-set "dashboard_copy_files_started=%dashboard_count_started_files_value%"
-set /a "dashboard_copy_files_done=dashboard_count_started_files_value - 1"
+:dashboard_read_started_files
+rem Caller's scope (:dashboard_read_copy_progress, delayed expansion off), a
+rem pass run without /np: robocopy writes each file's progress on that file's
+rem own line, a fragment per whole percent (CR, three columns, "%", two
+rem spaces), so the lines holding "%  " are the files started. Lines of files
+rem the pass's size filter skips (/v lists them) carry no percentage (round
+rem 12.2). Every file before the last one started is done; the last one is at
+rem its last percentage, 100 once it is copied, until the next one starts.
+rem The number and the percentage come from one reading of the log
+rem (temp_dashboard_started_lines), so they always belong together. A file
+rem robocopy couldn't open never starts: the files after it count one less
+rem until the pass ends. A path holding "%  " in a skipped line counts as a
+rem file started, as it did before 2.11.0; display only.
+set "dashboard_copy_files_started="
+"%tool_find%" "%%  " <"%temp_robocopy_unicode_output%" >"%temp_dashboard_started_lines%" 2>nul
+"%tool_find%" /c /v "" <"%temp_dashboard_started_lines%" >"%temp_dashboard_count%" 2>nul
+for /f "usebackq" %%N in ("%temp_dashboard_count%") do set "dashboard_copy_files_started=%%N"
+if not defined dashboard_copy_files_started exit /b 0
+set /a "dashboard_copy_files_done=dashboard_copy_files_started - 1"
+set "dashboard_copy_last_started_line="
+for /f "usebackq delims=" %%L in ("%temp_dashboard_started_lines%") do set "dashboard_copy_last_started_line=%%L"
+if defined dashboard_copy_last_started_line call :dashboard_percentage_from_line
 exit /b 0
 
 :dashboard_count_listed_files
@@ -11336,108 +11328,30 @@ if not defined dashboard_count_listed_files_value exit /b 0
 set /a "dashboard_copy_files_done=dashboard_count_listed_files_value - 1 - copy_excluded_item_count - dashboard_copy_error_lines - 1 - (copy_files_all_passes - dashboard_copy_total)"
 exit /b 0
 
-:dashboard_read_copy_percentage
-rem Caller's scope (:dashboard_read_copy_progress, delayed expansion off):
-rem robocopy's percentage of the file in progress, from the end of the log's
-rem last line (its unterminated line, reached with "more +n", cheap however
-rem long the log, written to a file and read from there), into
-rem dashboard_copy_percent_of_file; 0 if none. The line itself is kept in
-rem dashboard_copy_tail (empty if it couldn't be read).
-set "dashboard_copy_tail="
-set "dashboard_copy_lines_total="
-"%tool_find%" /c /v "" <"%temp_robocopy_unicode_output%" >"%temp_dashboard_count%" 2>nul
-for /f "usebackq" %%N in ("%temp_dashboard_count%") do set "dashboard_copy_lines_total=%%N"
-if not defined dashboard_copy_lines_total exit /b 0
-set /a "dashboard_copy_tail_skip=dashboard_copy_lines_total - 1"
-if %dashboard_copy_tail_skip% lss 0 exit /b 0
-"%tool_more%" +%dashboard_copy_tail_skip% "%temp_robocopy_unicode_output%" >"%temp_dashboard_copy_tail%" 2>nul <nul
-for /f "usebackq delims=" %%L in ("%temp_dashboard_copy_tail%") do set "dashboard_copy_tail=%%L"
-if not defined dashboard_copy_tail exit /b 0
-call :dashboard_percentage_from_tail
-exit /b 0
-
-:dashboard_percentage_from_tail
-rem Caller's scope: the percentage at the end of dashboard_copy_tail, the
-rem last of robocopy's fragments (CR, the percentage right-aligned, "%",
-rem two spaces: "<CR> 38%  ", or with a decimal, "<CR> 38.5%  "), whole
-rem percent only, into dashboard_copy_percent_of_file; 0 if the line
-rem doesn't end with one. Each CR becomes a space (through a FOR variable:
-rem the CR can't be written in the file), so the number is the last word
-rem before the "%". dashboard_copy_tail_in_progress is defined when the
-rem line ends with a fragment (a file in progress).
+:dashboard_percentage_from_line
+rem Caller's scope: the last percentage in dashboard_copy_last_started_line,
+rem into dashboard_copy_percent_of_file; 0 if there is none. The fragments
+rem follow the line's first CR (the path is before it); each further CR
+rem becomes a space (through a FOR variable: the CR can't be written in the
+rem file), and the last word ending in "%" is taken: a number whose "%" isn't
+rem written yet is left out, and one with its "%" is whole, whether or not the
+rem two spaces have followed (issue 71: a line that didn't end in them counted
+rem its file as done).
 setlocal EnableDelayedExpansion
 set "percent=0"
-set "in_progress="
-set "tail=!dashboard_copy_tail!"
-if not "!tail:~-3!"=="%%  " goto dashboard_percentage_from_tail_done
-set "in_progress=1"
-for %%R in ("!carriage_return!") do set "tail=!tail:%%~R= !"
-set "tail=!tail:~-12,-3!"
-for %%W in (!tail!) do set "percent=%%W"
-for /f "delims=." %%I in ("!percent!") do set "percent=%%I"
+set "fragments=!dashboard_copy_last_started_line!"
+for %%R in ("!carriage_return!") do (
+    set "fragments=!fragments:*%%~R=!"
+    set "fragments=!fragments:%%~R= !"
+)
+set "fragments=!fragments:~-24!"
+for %%W in (!fragments!) do (
+    set "word=%%W"
+    if "!word:~-1!"=="%%" set "percent=!word:~0,-1!"
+)
 for /f "delims=0123456789" %%X in ("!percent!") do set "percent=0"
 if !percent! gtr 100 set "percent=100"
-:dashboard_percentage_from_tail_done
-endlocal & set "dashboard_copy_percent_of_file=%percent%" & set "dashboard_copy_tail_in_progress=%in_progress%"
-exit /b 0
-
-:dashboard_find_files_done
-rem Caller's scope (:dashboard_read_copy_progress, delayed expansion off), a
-rem bytes pass run without /np: the files done, found by name in the pass's
-rem table (:dashboard_find_file_in_line). With a file in progress (the log's
-rem last line, dashboard_copy_tail, ends with a progress fragment), the
-rem files before it. With none (the last file started has finished or
-rem failed, and robocopy has moved on, e.g. to listing the files the pass's
-rem size filter skips), the files up to and including the last one
-rem started: the last line holding "%  ", read from find's output in a file
-rem (no path on a child command line). The count of files started alone
-rem falls one short for every file robocopy could not open (it gets no
-rem progress): round 12.3 named the failed file while the next one copied,
-rem round 12.5 read "File 3 of 3 (0 %)" after the last one had finished.
-rem Not found (the line is robocopy's retry notice or a summary line): the
-rem count stands.
-if not defined dashboard_copy_tail_in_progress goto dashboard_find_files_done_none_in_progress
-call :dashboard_find_file_in_line dashboard_copy_tail
-if defined dashboard_copy_file_found set /a "dashboard_copy_files_done=dashboard_copy_file_found - 1"
-exit /b 0
-:dashboard_find_files_done_none_in_progress
-set "dashboard_copy_last_started_line="
-"%tool_find%" "%%  " <"%temp_robocopy_unicode_output%" >"%temp_dashboard_started_lines%" 2>nul
-for /f "usebackq delims=" %%L in ("%temp_dashboard_started_lines%") do set "dashboard_copy_last_started_line=%%L"
-if not defined dashboard_copy_last_started_line exit /b 0
-call :dashboard_find_file_in_line dashboard_copy_last_started_line
-if defined dashboard_copy_file_found set "dashboard_copy_files_done=%dashboard_copy_file_found%"
-exit /b 0
-
-:dashboard_find_file_in_line  lineVar
-rem Caller's scope (:dashboard_find_files_done): the index in the pass's
-rem table of the file whose path ends the named line of robocopy's log
-rem before its first CR (a file's line, "...<TAB><path>", then its progress
-rem fragments), into dashboard_copy_file_found; empty if none matches. It
-rem is looked up from the count of files started onwards: a file's place in
-rem the table is never before its place among the files started, as a file
-rem robocopy could not open never starts. The line is compared by position
-rem (lengths from :strlen), never cut by FOR /F, so a "!" in a path stays.
-setlocal EnableDelayedExpansion
-set "line=!%~1!"
-set "after_first_cr="
-for %%R in ("!carriage_return!") do set "after_first_cr=!line:*%%~R=!"
-call :strlen line line_length
-set "path_end=!line_length!"
-if not "!after_first_cr!"=="!line!" (
-    call :strlen after_first_cr after_length
-    set /a "path_end=line_length - after_length - 1"
-)
-set "found="
-set /a "first_index=dashboard_copy_files_started"
-if !first_index! lss 1 set "first_index=1"
-for /l %%N in (!first_index!,1,%dashboard_copy_total%) do if not defined found (
-    set "name=!copy_pass_%dashboard_copy_pass%_file_%%N_name!"
-    set "name_length=!copy_pass_%dashboard_copy_pass%_file_%%N_name_length!"
-    set /a "name_start=path_end - name_length"
-    if !name_start! geq 0 for %%S in (!name_start!) do for %%L in (!name_length!) do if "!line:~%%S,%%L!"=="!name!" set "found=%%N"
-)
-endlocal & set "dashboard_copy_file_found=%found%"
+endlocal & set "dashboard_copy_percent_of_file=%percent%"
 exit /b 0
 
 :dashboard_read_copy_errors

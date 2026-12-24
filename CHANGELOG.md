@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row said the records matched the history, and nothing said it was gone.
   Each such run record is now named and fails the run. The evidence was
   verified against its source as usual. Not new in 2.10.0.
+- The live display's Copy bar could show a large file as copied while
+  robocopy was still copying it, then fall back (33 % to 7 % at the start of
+  one copy). Only the display was affected.
 
 ### Changed
 - The refusal for too little free space, and the one for a file too big for
@@ -100,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows the environment and the progress without them. A forensic run's log
   has them all; a `/nonforensic` run, which keeps no log, shows them in a
   wider window or in the plain output.
+- The live display no longer looks a large file up by name to say which one
+  is being copied. After a large file that robocopy couldn't open, it names
+  the file before the one being copied, and the bar lags by as much, until
+  that part of the copy ends. The ERROR line under the bar names the failed
+  file, and the run fails, as before.
 - The list of older run records a copy wrote when the set it copied had run
   records but no usable history (`…_runs_outside_history.csv`). Such a copy
   fails, as before, and starts the history again. Every later copy or
