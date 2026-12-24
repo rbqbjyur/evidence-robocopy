@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the destination's file system, give sizes alone ("11.50 GiB needed"),
   without the byte counts. The free-space check adds in whole millions of
   bytes, rounded towards needing more: less than 4 MiB more than before.
+- Six messages that worded each cause of the same outcome separately are one
+  sentence each, true of every cause: the destination set directory couldn't
+  be created; a history beside the evidence couldn't be matched; a run's seal
+  couldn't be matched with the history; the Hash row when nothing was
+  compared; the script copy being replaced; a record not confirmed in the
+  destination. The verdicts are the same.
 
 ### Removed
 - A file whose path is too long for cmd and its tools (over about 4,000
