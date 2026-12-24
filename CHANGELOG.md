@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could report no differences where there were some; the SHA-256 check wasn't
   affected. A listing cut short now fails the run (for the links left behind:
   a warning). Not new in 2.10.0.
+- A path near cmd's line limit (8,191 characters) could stop the script after
+  the copy, with no result and no run record (exit code 255). The script now
+  carries on, and a file with such a path fails the run, with its record. In
+  every version since 2.5.0.
 
 ### Removed
 - A file whose path is too long for cmd and its tools (over about 4,000
