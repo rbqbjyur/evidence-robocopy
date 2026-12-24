@@ -4053,10 +4053,9 @@ rem the SHA-256 from its sealed log header. The script never vouches for
 rem itself: a difference is flagged for the analyst to verify both scripts
 rem against the published release. Newer version: WARN (the status too:
 rem owner, 2026-10-20). Older version, or the same version with a different
-rem SHA-256: FAIL. The same version with no log to take the SHA-256 from:
-rem WARN. A previous run whose sealed history is missing or holds no
-rem MAJOR.MINOR.PATCH version: FAIL (a damaged record). No previous run:
-rem nothing to compare.
+rem SHA-256: FAIL. A version that can't be read from the previous run's
+rem record, or for the same version a SHA-256 that can't: FAIL (a damaged
+rem record). No previous run: nothing to compare.
 if not defined previous_run exit /b 0
 set "previous_run_dir=%history_base_set_with_backslash%%RECORDS_DIR_NAME%\%previous_run%"
 set "previous_sealed_history=%previous_run_dir%\%RECORD_FILE_PREFIX%%previous_run%_history.csv"
@@ -4064,13 +4063,9 @@ set "previous_sealed_newest_script="
 if exist "%previous_sealed_history%" call :count_history_rows previous_sealed_history previous_sealed_row_count
 if exist "%previous_sealed_history%" set /a "previous_sealed_newest_line=previous_sealed_row_count + 1"
 if exist "%previous_sealed_history%" call :read_history_row previous_sealed_history %previous_sealed_newest_line% previous_sealed_newest
-if not defined previous_sealed_newest_script (
-    call :fail_script_check "the previous run's sealed history is missing or unreadable, so this script can't be compared with the one it used"
-    exit /b 0
-)
 call :last_word previous_sealed_newest_script previous_script_version
 call :parse_version previous_script_version previous_version || (
-    call :fail_script_check "the previous run's script version (%previous_script_version%) is not a MAJOR.MINOR.PATCH version"
+    call :fail_script_check "no MAJOR.MINOR.PATCH version could be read for the previous run's script from its sealed history (usual causes: the history missing, unreadable or altered), so this script can't be compared with it"
     exit /b 0
 )
 call :parse_version TOOL_VERSION this_version
@@ -4088,32 +4083,20 @@ if "%version_order%"=="newer" (
 )
 set "previous_log=%previous_run_dir%\%RECORD_FILE_PREFIX%%previous_run%.log"
 set "previous_script_sha256="
-set "previous_log_unreadable="
-call :copy_for_reading previous_log temp_custody_copy || set "previous_log_unreadable=1"
+call :copy_for_reading previous_log temp_custody_copy || goto check_script_sha256_not_read
 "%tool_findstr%" /b /c:"  Script SHA-256      : " "%temp_custody_copy%" >"%temp_record_match%" 2>nul
 for /f "usebackq tokens=1* delims=:" %%A in ("%temp_record_match%") do set "previous_script_sha256=%%B"
 call :clean_sha256_from_record previous_script_sha256
-if not exist "%previous_log%" (
-    set "msg=Script: the SHA-256 can't be compared: the previous run's record has no log."
-    call :add_warning msg
-    set "script_status=WARN"
-    set "result_script=WARN: same version as the previous run (%TOOL_VERSION%); SHA-256 not compared: its record has no log (see Warnings)"
-    exit /b 0
-)
-if defined previous_log_unreadable (
-    call :fail_script_check "this run's script is version %TOOL_VERSION%, as the previous run's was, but the previous run's log couldn't be read (access denied, empty, or the device isn't readable), so its Script SHA-256 can't be compared"
-    exit /b 0
-)
-if not defined previous_script_sha256 (
-    call :fail_script_check "this run's script is version %TOOL_VERSION%, as the previous run's was, but the previous run's log holds no valid Script SHA-256 to compare it with"
-    exit /b 0
-)
+if not defined previous_script_sha256 goto check_script_sha256_not_read
 if /i not "%previous_script_sha256%"=="%script_sha256%" (
     call :fail_script_check "this run's script is version %TOOL_VERSION%, as the previous run's was, but its SHA-256 differs"
     exit /b 0
 )
 set "script_status=PASS"
 set "result_script=PASS: same version (%TOOL_VERSION%) and SHA-256 as the previous run's script"
+exit /b 0
+:check_script_sha256_not_read
+call :fail_script_check "this run's script is version %TOOL_VERSION%, as the previous run's was, but no Script SHA-256 to compare it with could be read from the previous run's log (usual causes: the log missing, unreadable or altered)"
 exit /b 0
 
 :clean_sha256_from_record  valueVar
@@ -4155,15 +4138,14 @@ set "version=!%~1!"
 set "major="
 set "minor="
 set "patch="
-set "extra="
-for /f "tokens=1-4 delims=." %%A in ("!version!") do (
+for /f "tokens=1-3 delims=." %%A in ("!version!") do (
     set "major=%%A"
     set "minor=%%B"
     set "patch=%%C"
-    set "extra=%%D"
 )
-if defined extra (endlocal & exit /b 1)
-if "!version:..=!" neq "!version!" (endlocal & exit /b 1)
+rem FOR /F skips a dot too many and drops a fourth part: put together again,
+rem the three must be the text itself.
+if not "!major!.!minor!.!patch!"=="!version!" (endlocal & exit /b 1)
 for %%P in (major minor patch) do (
     if not defined %%P (endlocal & exit /b 1)
     for /f "delims=0123456789" %%X in ("!%%P!") do (endlocal & exit /b 1)
@@ -7821,7 +7803,7 @@ exit /b 0
 rem The seal doesn't cover the whole run record (:write_seal): none of this
 rem run's record is written to the destination, the staging directory is
 rem kept, and the run fails. As when the write-back fails, the history this
-rem run continued is written beside the evidence, unchanged, so it matches the
+rem run continued is written beside the evidence, so it matches the
 rem run records the custody pass copied there (owner, 2026-10-16, after test
 rem round 7: without it, the next copy failed for a missing history).
 setlocal
@@ -7830,7 +7812,7 @@ set "records_matching=0"
 set "records_robocopy_exit_codes=0"
 set "continued_history_text="
 if defined history_base_path call :publish_root_history continued
-if defined history_base_path set "continued_history_text= The history this run continued was written beside the evidence, unchanged."
+if defined history_base_path set "continued_history_text= The history this run continued was written beside the evidence."
 if defined history_base_path if not %records_matching% equ %record_count% set "continued_history_text= The history this run continued couldn't be written beside the evidence intact (see above)."
 set "msg=[FAIL] This run's record couldn't be sealed completely, so none of it was written to the destination.%continued_history_text% The log and summary were written before the seal; the exit code is FAIL (%EXIT_CODE_FAIL%). Everything is kept here:"
 call :show_write_back_problem msg
@@ -7929,7 +7911,7 @@ exit /b 0
 rem Caller's scope (:publish_records). The history beside the evidence: with
 rem which=new, this run's sealed history with its own seal filled in, so
 rem every row is complete; with which=continued (this run's record couldn't
-rem be completed), the history this run continued, unchanged, so the
+rem be completed), the history this run continued, so the
 rem destination's history still matches the run records copied there. A
 rem quick overview, never relied on: each run checks it against the sealed
 rem run records. It replaces the one already there (/is /it); a new one that

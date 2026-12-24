@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The time since the clock's last synchronisation is given in hours, from two
   days on in days, and as "under 1 h" below one hour. Until now also in
   seconds and minutes.
+- The Script check fails when the previous run used the same version and its
+  record has no log to take the script's SHA-256 from; until now it was a
+  warning. Such a run already failed, on its Run records check. A version or
+  a needed SHA-256 that can't be read from that record is now one message
+  each. A version with a dot too many at its start or end ("2.11.0.") is no
+  longer taken as a valid one.
 
 ### Removed
 - A file whose path is too long for cmd and its tools (over about 4,000
@@ -70,7 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The second SHA-256 check of the history a run continued, made when the
   run's own record couldn't be sealed or written and that history is written
   beside the evidence instead. Such a run is a FAIL, and the next one checks
-  that history against the sealed run records.
+  that history against the sealed run records. The message no longer says it
+  was written unchanged.
 - The closing "any key" wait on a Windows without `timeout.exe`: input is
   taken as redirected there, so the run ends without waiting.
 - The version of a script copy made by 1.x is no longer read; it is shown as
