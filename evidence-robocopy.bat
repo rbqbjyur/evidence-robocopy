@@ -3303,7 +3303,8 @@ exit /b 0
 rem Working files in TEMP, all deleted by :cleanup_temp. With the display
 rem (2.10.0) its own files and the lists it shows are in the run's display
 rem directory, where the last frame is still drawn from them when the others
-rem are gone.
+rem are gone. So are the files of :check_computer_and_source: their names
+rem stay the same when :init_run gives the run its name.
 set "display_file_prefix=%temp_path_prefix%_"
 if defined display_directory set "display_file_prefix=%display_directory%\"
 set "temp_file_list=%temp_path_prefix%_list.tmp"
@@ -3323,9 +3324,9 @@ set "temp_compare_lines=%temp_path_prefix%_compare.tmp"
 set "temp_compare_lines_sorted=%temp_path_prefix%_compare_sorted.tmp"
 set "temp_summary_warnings=%display_file_prefix%summary_warnings.tmp"
 set "temp_summary_failures=%display_file_prefix%summary_failures.tmp"
-set "temp_warnings=%temp_path_prefix%_warnings.tmp"
-set "temp_clock_status=%temp_path_prefix%_clock.tmp"
-set "temp_housekeeping_source=%temp_path_prefix%_housekeeping_source.tmp"
+set "temp_warnings=%display_file_prefix%warnings.tmp"
+set "temp_clock_status=%display_file_prefix%clock.tmp"
+set "temp_housekeeping_source=%display_file_prefix%housekeeping_source.tmp"
 set "temp_housekeeping_destination=%temp_path_prefix%_housekeeping_destination.tmp"
 set "temp_history_runs=%temp_path_prefix%_history_runs.tmp"
 set "temp_history_lines=%temp_path_prefix%_history_lines.tmp"
@@ -4264,37 +4265,51 @@ exit /b 0
 :check_environment
 rem Run every check an analyst should know about before relying on the copy,
 rem and collect the results as one list of warnings (:add_warning). The list
-rem is a section of the log header and is repeated in the summary.
+rem is a section of the log header and is repeated in the summary. In two
+rem halves (2.11.0): the first needs only this computer and the source, the
+rem second the run's start time, its history and the destination too.
+call :check_computer_and_source
+call :check_run_and_destination
+exit /b 0
+
+:check_computer_and_source
+rem (:check_environment) Its working files are the display's where there is
+rem one (:set_temp_file_names).
 call :check_power
 call :read_clock_status
-call :check_utc_offset
 call :check_realtime_scanning
-call :finish_latest_release_check
-if defined latest_release_warning call :add_warning latest_release_warning
-if defined source_link_warning call :add_warning source_link_warning
-set "destination_volume_directory=%destination_path%"
-if "%run_mode%"=="forensic" set "destination_volume_directory=%destination_set_path%"
-call :describe_volume source_path header_source_volume source_filesystem source_volume_serial source_volume_label_and_filesystem source_network_remote source_volume_mount_path source_volume_problem
-call :describe_volume destination_volume_directory header_destination_volume destination_filesystem destination_volume_serial destination_volume_label_and_filesystem destination_network_remote destination_volume_mount_path destination_volume_problem
 if not "%console_code_page%"=="65001" (
     set "msg=The console couldn't be switched to UTF-8: text in this record is in code page %console_code_page% (see Encoding)."
     call :add_warning msg
 )
-if "%utc_clock_failed%"=="1" (
-    set "msg=No UTC time source worked: times are unknown."
-    set "clock_warned=1"
-    call :add_warning msg
-)
-if defined destination_filesystem if defined FILESYSTEM_WARNING_%destination_filesystem% call :warn_destination_filesystem
+if defined source_link_warning call :add_warning source_link_warning
+call :describe_volume source_path header_source_volume source_filesystem source_volume_serial source_volume_label_and_filesystem source_network_remote source_volume_mount_path source_volume_problem
 rem A drive letter whose file system can't be read (not elevated, the system
 rem volume's; a subst letter's) gets no warning: robocopy itself allows a
 rem FAT or exFAT destination there 2 s (seen on Windows 11 25H2), but not one
 rem behind a link.
 if defined source_volume_problem call :warn_volume_not_determined source
-if defined destination_volume_problem call :warn_volume_not_determined destination
-call :check_write_mode
 call :find_drive_root_housekeeping source yes
+exit /b 0
+
+:check_run_and_destination
+rem (:check_environment) The update check has had the time of the questions
+rem to answer.
+call :finish_latest_release_check
+if defined latest_release_warning call :add_warning latest_release_warning
+if "%utc_clock_failed%"=="1" (
+    set "msg=No UTC time source worked: times are unknown."
+    set "clock_warned=1"
+    call :add_warning msg
+)
+call :check_utc_offset
+set "destination_volume_directory=%destination_path%"
+if "%run_mode%"=="forensic" set "destination_volume_directory=%destination_set_path%"
+call :describe_volume destination_volume_directory header_destination_volume destination_filesystem destination_volume_serial destination_volume_label_and_filesystem destination_network_remote destination_volume_mount_path destination_volume_problem
+if defined destination_filesystem if defined FILESYSTEM_WARNING_%destination_filesystem% call :warn_destination_filesystem
+if defined destination_volume_problem call :warn_volume_not_determined destination
 call :find_drive_root_housekeeping destination yes
+call :check_write_mode
 if "%run_mode%"=="forensic" if not defined history_base_path if not defined history_base_missing (
     set "msg=No history or reference record was found in the source: the source is hashed now and becomes the reference record, so this copy is not checked against any earlier record."
     call :add_warning msg
@@ -9167,7 +9182,9 @@ rem list-only robocopy that confirms a directory was read
 rem (:confirm_directory_readable); its _count and _tail files are the
 rem summary reader's working files for it (:read_robocopy_summary).
 rem With the display they are in its directory (2.10.0), so a run stopped at
-rem a question leaves none of them behind.
+rem a question leaves none of them behind. The other working files get their
+rem names here too, for :check_computer_and_source; those outside that
+rem directory are named again once the run has its own (:init_run).
 call :choose_temp_dir || exit /b 1
 set "question_time_prefix=%temp_dir%\%TOOL_NAME%"
 if defined display_directory set "question_time_prefix=%display_directory%\%TOOL_NAME%"
@@ -9178,6 +9195,7 @@ set "temp_directory_probe_tail=%temp_directory_probe%.tail"
 set "temp_update_check=%question_time_prefix%_update_check_%RANDOM%.tmp"
 set "temp_update_check_done=%temp_update_check%.done"
 set "temp_typed_answer=%question_time_prefix%_typed_answer_%RANDOM%.tmp"
+call :set_temp_file_names
 exit /b 0
 
 :is_volume_root  pathVar
@@ -9235,10 +9253,10 @@ rem With the display (2.10.0) the second row's are in its directory and go
 rem with it, at the end of the line at :hand_over_to_display: the last frame
 rem is drawn from them until the user leaves.
 setlocal EnableDelayedExpansion
-for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
+for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
-if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
+if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_warnings temp_clock_status temp_housekeeping_source temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 rem The staging directories go only if empty: if they still hold records,
