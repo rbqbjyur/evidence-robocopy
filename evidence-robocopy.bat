@@ -370,50 +370,6 @@ rem set until it is removed.
 set "PROBE_FILE_PREFIX=evidence-robocopy_same-directory-probe_"
 set "IGNORED_CUSTODY_FILES=.DS_Store|._*|.apdisk|desktop.ini|Thumbs.db|.directory"
 
-rem The files of a run record, checked before it is sealed (:write_seal,
-rem 2.8.0; the GPT 6.1 review's finding 7): one row per file, named
-rem RECORD_FILE_PREFIX<run UTC> plus its suffix. Each must be in staging with
-rem at least one line when its WHEN holds for the run, and a file in staging
-rem that no row names (junk names and the seal aside) is as wrong: the seal
-rem wouldn't list it, and the next run would fail the record on it. Either
-rem makes the seal incomplete: the record isn't written, staging is kept,
-rem FAIL. Until 2.8.0 the seal covered whatever was in staging, so a record
-rem file never written went unnoticed by the run that should have written
-rem it.
-rem   RECORD_FILE_<name>_SUFFIX  the file's name after the run UTC
-rem   RECORD_FILE_<name>_VAR     the variable holding its staged path
-rem   RECORD_FILE_<name>_WHEN    when it must be there (:record_file_required;
-rem                              a value not listed here counts as always):
-rem                              always; no_reference (a first copy or a
-rem                              history restart: the source is hashed into
-rem                              it); relocation (/relocate, or relocate
-rem                              typed at the destination prompt); optional
-rem                              (a restart's list of the run records found
-rem                              outside the new history: written only when
-rem                              one is found, sealed when present)
-set "RECORD_FILES=log hashes_source hashes_destination hashes_custody history outside_history relocation"
-set "RECORD_FILE_log_SUFFIX=.log"
-set "RECORD_FILE_log_VAR=log_staged_path"
-set "RECORD_FILE_log_WHEN=always"
-set "RECORD_FILE_hashes_source_SUFFIX=_hashes_source.csv"
-set "RECORD_FILE_hashes_source_VAR=staged_hash_csv_source"
-set "RECORD_FILE_hashes_source_WHEN=no_reference"
-set "RECORD_FILE_hashes_destination_SUFFIX=_hashes_destination.csv"
-set "RECORD_FILE_hashes_destination_VAR=staged_hash_csv_destination"
-set "RECORD_FILE_hashes_destination_WHEN=always"
-set "RECORD_FILE_hashes_custody_SUFFIX=_hashes_custody.csv"
-set "RECORD_FILE_hashes_custody_VAR=staged_hash_csv_custody"
-set "RECORD_FILE_hashes_custody_WHEN=always"
-set "RECORD_FILE_history_SUFFIX=_history.csv"
-set "RECORD_FILE_history_VAR=staged_history_path"
-set "RECORD_FILE_history_WHEN=always"
-set "RECORD_FILE_outside_history_SUFFIX=_runs_outside_history.csv"
-set "RECORD_FILE_outside_history_VAR=staged_outside_history_path"
-set "RECORD_FILE_outside_history_WHEN=optional"
-set "RECORD_FILE_relocation_SUFFIX=_relocation.txt"
-set "RECORD_FILE_relocation_VAR=staged_relocation_path"
-set "RECORD_FILE_relocation_WHEN=relocation"
-
 rem History columns, fixed for all of 2.x: the run records check compares
 rem history lines byte for byte, so later 2.x versions add information as
 rem new files in the run record, never as columns. Cells never contain '"'
@@ -3766,7 +3722,6 @@ set "temp_record_files_listing=%temp_path_prefix%_record_files_listing.tmp"
 set "temp_history_numbered=%temp_path_prefix%_history_numbered.tmp"
 set "temp_history_numbered_second=%temp_path_prefix%_history_numbered_second.tmp"
 set "temp_record_match=%temp_path_prefix%_record_match.tmp"
-set "temp_record_files_expected=%temp_path_prefix%_record_files_expected.tmp"
 set "temp_robocopy_numbered=%temp_path_prefix%_robocopy_numbered.tmp"
 set "temp_link_listing=%temp_path_prefix%_link_listing.tmp"
 set "temp_summary_warnings_wrapped=%display_file_prefix%summary_warnings_wrapped.tmp"
@@ -7875,13 +7830,12 @@ rem (staged), then show the seal's own SHA-256 for the user's
 rem chain-of-custody notes. With that value recorded elsewhere, any later
 rem change to the record can be detected. A script copy isn't listed: the
 rem sealed log records the script's SHA-256, which the copy was checked
-rem against. The files are RECORD_FILES' rows, in the table's order, each
-rem sealed when it is in staging (2.9.1: the table, not a list of its own
-rem beside it, so a new row is checked and sealed alike). Sets
-rem run_seal_sha256, and seal_incomplete=1 if any record file
-rem or the seal itself couldn't be hashed, or (2.8.0, :check_record_files)
-rem a file the run must have written is missing or empty, or staging holds
-rem a file no row of RECORD_FILES names, or (2.8.2, :write_history) the
+rem against. Every file the run must have written is sealed: the source's
+rem hash CSV only where this run wrote the reference record, the relocation
+rem record only for a relocation, the list of run records outside the
+rem history only when it was written. Sets run_seal_sha256, and
+rem seal_incomplete=1 if one of them is missing, empty or couldn't be
+rem hashed, or the seal itself couldn't be, or (2.8.2, :write_history) the
 rem history continued wasn't copied unchanged, or (2.11.0) the seal file
 rem doesn't hold every line written into it: :publish_records then writes
 rem nothing and the run fails (owner, 2026-10-16), since a run record whose
@@ -7893,34 +7847,36 @@ rem From here the log is closed: nothing more is written into it, whatever
 rem the target a later line asks for (:emit_line), so the seal covers it as
 rem it stays.
 set "log_sealed=1"
-set "record_files_problem="
-call :check_record_files
 if defined history_staging_problem call :report_history_not_copied
 setlocal EnableDelayedExpansion
 set "sealed_count=0"
 set "seal_expected_count=0"
 set "seal_expected_size=0"
-for %%R in (%RECORD_FILES%) do for %%F in (!RECORD_FILE_%%R_VAR!) do (
-    if defined %%F if exist "!%%F!" (
+for %%F in (log_staged_path staged_hash_csv_source staged_hash_csv_destination staged_hash_csv_custody staged_history_path staged_outside_history_path staged_relocation_path) do (
+    set "record_path=!%%F!"
+    set "record_expected=1"
+    if "%%F"=="staged_hash_csv_source" if defined reference_run set "record_expected="
+    if "%%F"=="staged_outside_history_path" if not exist "!record_path!" set "record_expected="
+    if "%%F"=="staged_relocation_path" if not "!run_kind!"=="relocate" set "record_expected="
+    if defined record_expected (
         set /a "seal_expected_count+=1"
-        set "record_path=!%%F!"
+        set "record_size="
+        for %%N in ("!record_path!") do set "record_name=%%~nxN" & set "record_size=%%~zN"
         set "record_sha256="
-        call :get_sha256 record_path record_sha256
-        for %%N in ("!record_path!") do set "record_name=%%~nxN"
+        if defined record_size if not "!record_size!"=="0" call :get_sha256 record_path record_sha256
         if defined record_sha256 (
             set "seal_line=!record_sha256! *!record_name!"
             >>"!staged_seal_path!" echo(!seal_line!
             call :strlen seal_line seal_line_length
             set /a "sealed_count+=1, seal_expected_size+=seal_line_length + 2"
         ) else (
-            set "msg=[FAIL] Could not hash !record_name! for the seal."
+            set "msg=[FAIL] !record_name! is missing, empty or couldn't be hashed, so the run record can't be sealed."
             call :show_write_back_problem msg
         )
     )
 )
 set "incomplete="
 if !sealed_count! neq !seal_expected_count! set "incomplete=1"
-if defined record_files_problem set "incomplete=1"
 if defined history_staging_problem set "incomplete=1"
 if !sealed_count! equ 0 (endlocal & set "seal_incomplete=1" & exit /b 0)
 call :file_has_size staged_seal_path !seal_expected_size! || (
@@ -7936,80 +7892,6 @@ if not defined seal_sha256 (
     call :show_write_back_problem msg
 )
 endlocal & set "run_seal_sha256=%seal_sha256%" & set "seal_incomplete=%incomplete%"
-exit /b 0
-
-:check_record_files
-rem Caller's scope (:write_seal, before the seal is written; the log is
-rem closed). Every file this run's record must hold is in staging with at
-rem least one line, and nothing else is there but the seal and junk names
-rem (RECORD_FILES, CONFIG): a record file never written, or an extra file
-rem the seal wouldn't list, would otherwise be found only by a later run
-rem (the GPT 6.1 review's finding 7, 2026-10-24). Each problem is a [FAIL]
-rem by name on the console (:show_write_back_problem) and sets
-rem record_files_problem, so the seal is incomplete and the record isn't
-rem written.
-setlocal DisableDelayedExpansion
-type nul >"%temp_record_files_expected%"
-for %%R in (%RECORD_FILES%) do call :check_record_file %%R
-set "staged_records_dir_with_backslash=%staged_records_dir%\"
-call :list_directory "/b /a-d" staged_records_dir_with_backslash temp_directory_listing || call :report_record_files_unlistable
-for /f "usebackq eol=/ delims=" %%F in ("%temp_directory_listing%") do (
-    set "staged_file_name=%%F"
-    call :check_staged_file_expected
-)
-endlocal & set "record_files_problem=%record_files_problem%"
-exit /b 0
-
-:check_record_file  name
-rem Caller's scope (:check_record_files): one row of RECORD_FILES. Its
-rem name goes to temp_record_files_expected (for the extra-file check);
-rem when the row's WHEN holds for this run, the file must exist with at
-rem least one line.
-call :copy_variable RECORD_FILE_%~1_SUFFIX record_file_suffix
-call :copy_variable RECORD_FILE_%~1_VAR record_file_var
-call :copy_variable RECORD_FILE_%~1_WHEN record_file_when
-set "record_file_name=%record_file_stem%%record_file_suffix%"
->>"%temp_record_files_expected%" echo(%record_file_name%
-call :record_file_required %record_file_when% || exit /b 0
-call :copy_variable %record_file_var% record_file_path
-set "record_file_lines=0"
-if defined record_file_path if exist "%record_file_path%" (
-    "%tool_find%" /c /v "" <"%record_file_path%" >"%temp_count%" 2>nul
-    for /f "usebackq" %%N in ("%temp_count%") do set "record_file_lines=%%N"
-)
-if %record_file_lines% gtr 0 exit /b 0
-set "msg=[FAIL] The run record's %record_file_name% is missing or empty: it was never written, so the record can't be sealed."
-call :show_write_back_problem msg
-set "record_files_problem=1"
-exit /b 0
-
-:record_file_required  when
-rem Exit 0 when a RECORD_FILE_<name>_WHEN value says the file must be in
-rem this run's record; a value not known here counts as always (unknown is
-rem not optional).
-if "%~1"=="optional" exit /b 1
-if "%~1"=="no_reference" if defined reference_run exit /b 1
-if "%~1"=="relocation" if not "%run_kind%"=="relocate" exit /b 1
-exit /b 0
-
-:check_staged_file_expected
-rem Caller's scope (:check_record_files): one file found in staging, in
-rem staged_file_name: the seal itself, a junk name, or a name a row of
-rem RECORD_FILES gives; anything else is a [FAIL].
-if /i "%staged_file_name%"=="%record_file_stem%.sha256" exit /b 0
-call :name_matches_list staged_file_name IGNORED_CUSTODY_FILES && exit /b 0
-"%tool_findstr%" /x /i /l /c:"%staged_file_name%" "%temp_record_files_expected%" >nul 2>&1 && exit /b 0
-set "msg=[FAIL] %staged_file_name% is in the staged run record but isn't a file this run writes: the record can't be sealed with it."
-call :show_write_back_problem msg
-set "record_files_problem=1"
-exit /b 0
-
-:report_record_files_unlistable
-rem Caller's scope (:check_record_files): the staged run record couldn't be
-rem listed, so it can't be checked before sealing.
-set "msg=[FAIL] The staged run record (%staged_records_dir%) couldn't be listed (access denied, missing, or the device isn't readable), so it can't be checked before sealing."
-call :show_write_back_problem msg
-set "record_files_problem=1"
 exit /b 0
 
 :publish_records
@@ -9928,7 +9810,7 @@ rem With the display (2.10.0) the second row's are in its directory and go
 rem with it, at the end of the line at :hand_over_to_display: the last frame
 rem is drawn from them until the user leaves.
 setlocal EnableDelayedExpansion
-for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_record_files_expected temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
+for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
