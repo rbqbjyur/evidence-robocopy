@@ -33,6 +33,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   row said the records matched the history, and nothing said it was gone.
   Each such run record is now named and fails the run. The evidence was
   verified against its source as usual. Not new in 2.10.0.
+- A path that leads to another volume through a junction, a symbolic link or
+  a volume mounted at a folder was taken to be on the drive letter's volume:
+  the log and the history named that volume's label, serial number and file
+  system, and the checks for free space and for FAT32's file size limit went
+  by it. The evidence and its hashes weren't affected. Not new in 2.10.0. Now:
+  - Behind a mounted volume, that volume is recorded and checked.
+  - Behind a junction or a symbolic link, the volume is recorded as not
+    determined, with a warning. The file size limit isn't checked there, and
+    times are compared exactly, unless the other side is FAT or exFAT or on a
+    network path (to 2 s, as before).
+  - Free space is the volume's that the path leads to.
+  - `/relocate` refuses a path through a junction or a symbolic link, also
+    where it stays on one volume, and a copy no longer offers the move there.
 - The live display's Copy bar could show a large file as copied while
   robocopy was still copying it, then fall back (33 % to 7 % at the start of
   one copy). Only the display was affected.

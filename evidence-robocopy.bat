@@ -2214,8 +2214,16 @@ call :paths_overlap && (
     set "identify_problem=The new location is inside the set, or the set would be inside it: a set can't be moved into itself."
     exit /b 1
 )
-call :describe_volume "%relocate_from_path:~0,2%" relocate_from_volume_text relocate_from_filesystem relocate_from_serial relocate_from_volume_label_and_filesystem relocate_from_network_remote
-call :describe_volume "%relocate_target_path:~0,2%" relocate_target_volume_text relocate_target_filesystem relocate_target_serial relocate_target_volume_label_and_filesystem relocate_target_network_remote
+call :describe_volume relocate_from_path relocate_from_volume_text relocate_from_filesystem relocate_from_serial relocate_from_volume_label_and_filesystem relocate_from_network_remote relocate_from_mount_path relocate_from_volume_problem
+call :describe_volume relocate_target_path relocate_target_volume_text relocate_target_filesystem relocate_target_serial relocate_target_volume_label_and_filesystem relocate_target_network_remote relocate_target_mount_path relocate_target_volume_problem
+if defined relocate_from_volume_problem (
+    set "identify_problem=The set's volume couldn't be determined (%relocate_from_volume_problem%), so the move can't be confirmed to stay on one volume. Give the set by its own path."
+    exit /b 1
+)
+if defined relocate_target_volume_problem (
+    set "identify_problem=The new location's volume couldn't be determined (%relocate_target_volume_problem%), so the move can't be confirmed to stay on one volume. Give the new location by its own path."
+    exit /b 1
+)
 if "%relocate_from_serial%"=="n/a" (
     set "identify_problem=The set is on a network path, whose volume can't be read: /relocate moves a set within one volume only."
     exit /b 1
@@ -2505,8 +2513,8 @@ if not "%source_set_path:~1,1%"==":" exit /b 0
 if not "%destination_set_path:~1,1%"==":" exit /b 0
 call :is_drive_root destination_set_with_backslash && exit /b 0
 call :holds_script_copy destination_set_with_backslash && exit /b 0
-call :describe_volume "%source_set_path:~0,2%" offer_source_volume_text offer_source_filesystem offer_source_serial offer_source_label_and_filesystem offer_source_network_remote
-call :describe_volume "%destination_set_path:~0,2%" offer_destination_volume_text offer_destination_filesystem offer_destination_serial offer_destination_label_and_filesystem offer_destination_network_remote
+call :describe_volume source_set_path offer_source_volume_text offer_source_filesystem offer_source_serial offer_source_label_and_filesystem offer_source_network_remote offer_source_mount_path offer_source_problem
+call :describe_volume destination_set_path offer_destination_volume_text offer_destination_filesystem offer_destination_serial offer_destination_label_and_filesystem offer_destination_network_remote offer_destination_mount_path offer_destination_problem
 if "%offer_source_serial%"=="n/a" exit /b 0
 if "%offer_source_serial%"=="unknown" exit /b 0
 if /i not "%offer_source_serial%"=="%offer_destination_serial%" exit /b 0
@@ -4279,8 +4287,8 @@ if defined latest_release_warning call :add_warning latest_release_warning
 if defined source_link_warning call :add_warning source_link_warning
 set "destination_volume_directory=%destination_path%"
 if "%run_mode%"=="forensic" set "destination_volume_directory=%destination_set_path%"
-call :describe_volume "%source_path:~0,2%" header_source_volume source_filesystem source_volume_serial source_volume_label_and_filesystem source_network_remote
-call :describe_volume "%destination_volume_directory:~0,2%" header_destination_volume destination_filesystem destination_volume_serial destination_volume_label_and_filesystem destination_network_remote
+call :describe_volume source_path header_source_volume source_filesystem source_volume_serial source_volume_label_and_filesystem source_network_remote source_volume_mount_path source_volume_problem
+call :describe_volume destination_volume_directory header_destination_volume destination_filesystem destination_volume_serial destination_volume_label_and_filesystem destination_network_remote destination_volume_mount_path destination_volume_problem
 if not "%console_code_page%"=="65001" (
     set "msg=The console couldn't be switched to UTF-8: text in this record is in code page %console_code_page% (see Encoding)."
     call :add_warning msg
@@ -4293,8 +4301,10 @@ if "%utc_clock_failed%"=="1" (
 if defined destination_filesystem if defined FILESYSTEM_WARNING_%destination_filesystem% call :warn_destination_filesystem
 rem A network drive's file system can't be read and its times are compared
 rem to 2 s (:check_metadata), so the warning's reason doesn't apply to it.
-if not defined source_filesystem if not "%source_volume_serial%"=="n/a" if not defined source_network_remote call :warn_unknown_filesystem source "%source_path:~0,2%"
-if not defined destination_filesystem if not "%destination_volume_serial%"=="n/a" if not defined destination_network_remote call :warn_unknown_filesystem destination "%destination_volume_directory:~0,2%"
+if defined source_volume_problem call :warn_volume_not_determined source
+if defined destination_volume_problem call :warn_volume_not_determined destination
+if not defined source_volume_problem if not defined source_filesystem if not "%source_volume_serial%"=="n/a" if not defined source_network_remote call :warn_unknown_filesystem source "%source_path:~0,2%"
+if not defined destination_volume_problem if not defined destination_filesystem if not "%destination_volume_serial%"=="n/a" if not defined destination_network_remote call :warn_unknown_filesystem destination "%destination_volume_directory:~0,2%"
 call :check_write_mode
 call :find_drive_root_housekeeping source yes
 call :find_drive_root_housekeeping destination yes
@@ -4809,10 +4819,15 @@ if not defined host_name set "host_name=%COMPUTERNAME% (from environment variabl
 endlocal & set "%~1=%host_name%"
 exit /b 0
 
-:describe_volume  drive  outVar  filesystemOutVar  serialOutVar  labelAndFilesystemOutVar  networkRemoteOutVar
-rem Describe the volume of a drive ("C:") for the log: VOL's label line and
+:describe_volume  directoryVar  outVar  filesystemOutVar  serialOutVar  labelAndFilesystemOutVar  networkRemoteOutVar  mountPathOutVar  problemOutVar
+rem Describe the volume a directory is on for the log: VOL's label line and
 rem serial number (no admin needed), and the file system from fsutil
-rem (:filesystem_from_fsutil). A network path (drive "\\") gets "n/a". Sets
+rem (:filesystem_from_fsutil), all by the drive letter. A path can leave
+rem the letter's volume (2.11.0, issue 90; :find_volume_of_directory): on a
+rem volume mounted at a folder that volume is described by its own name, and
+rem mountPathOutVar gets the folder; past a junction or a symbolic link
+rem nothing is told of the volume, and problemOutVar says why. Both are
+rem empty otherwise. A network path ("\\...") gets "n/a". Sets
 rem filesystemOutVar to the file system name, or clears it if unknown,
 rem serialOutVar to the volume serial ("n/a" for a network path, "unknown"
 rem if it can't be read), and labelAndFilesystemOutVar to the description
@@ -4824,7 +4839,8 @@ rem names the share, and
 rem networkRemoteOutVar gets the share's path (\\server\share): empty for
 rem a local drive and for a UNC path, which is the share.
 setlocal DisableDelayedExpansion
-set "drive=%~1"
+call :copy_variable %~1 volume_directory
+set "drive=%volume_directory:~0,2%"
 if not "%drive:~1,1%"==":" (
     endlocal
     set "%~2=n/a (network path)"
@@ -4832,24 +4848,144 @@ if not "%drive:~1,1%"==":" (
     set "%~4=n/a"
     set "%~5=n/a (network path)"
     set "%~6="
+    set "%~7="
+    set "%~8="
     exit /b 0
 )
 set "network_remote="
 call :read_drive_network_mapping %drive% network_remote
 set "volume_label_line="
 set "volume_serial=unknown"
+set "filesystem_found="
+call :find_volume_of_directory volume_directory
+rem A server's mount folder names a volume of the server's.
+if defined network_remote if defined volume_mount_path set "volume_problem=%volume_mount_path% is a volume mounted on the server"
+if not defined volume_problem if defined volume_mount_path call :read_mounted_volume
+if defined volume_problem set "volume_mount_path="
+if defined volume_problem set "volume_label_line=Volume not determined: %volume_problem%"
+if defined volume_label_line goto describe_volume_texts
 for /f "tokens=*" %%L in ('vol %drive% 2^>nul') do if not defined volume_label_line set "volume_label_line=%%L"
 for /f "skip=1 tokens=*" %%L in ('vol %drive% 2^>nul') do for %%T in (%%L) do set "volume_serial=%%T"
 if not defined volume_label_line set "volume_label_line=%drive% (label unknown)"
 if "%volume_label_line:~-1%"=="." set "volume_label_line=%volume_label_line:~0,-1%"
-set "filesystem_found="
 if not defined network_remote call :filesystem_from_fsutil %drive%
+:describe_volume_texts
 set "filesystem_text=%filesystem_found%"
 if not defined filesystem_found set "filesystem_text=file system unknown"
 set "header_filesystem_text=%filesystem_text%"
 if defined network_remote set "filesystem_text=network drive"
 if defined network_remote set "header_filesystem_text=network drive mapped to %network_remote%"
-endlocal & set "%~2=%volume_label_line%; serial %volume_serial%; %header_filesystem_text%" & set "%~3=%filesystem_found%" & set "%~4=%volume_serial%" & set "%~5=%volume_label_line%; %filesystem_text%" & set "%~6=%network_remote%"
+endlocal & set "%~2=%volume_label_line%; serial %volume_serial%; %header_filesystem_text%" & set "%~3=%filesystem_found%" & set "%~4=%volume_serial%" & set "%~5=%volume_label_line%; %filesystem_text%" & set "%~6=%network_remote%" & set "%~7=%volume_mount_path%" & set "%~8=%volume_problem%"
+exit /b 0
+
+:find_volume_of_directory  directoryVar
+rem Caller's scope (:describe_volume, delayed expansion off). VOL and DIR
+rem give the drive letter's volume for every path that starts with it, also
+rem past a junction, a symbolic link or a mounted volume (workshop
+rem fullscreen-2). So the directory and each one above it is looked at, up
+rem to the first that leads elsewhere, the one nearest the directory:
+rem - a volume mounted at a folder: volume_mount_path (the folder) and
+rem   volume_mounted_name (the volume's own name, \\?\Volume{GUID}\);
+rem - a junction, a symbolic link, or one that can't be read:
+rem   volume_problem, a text. Its target isn't followed: it can pass
+rem   further links.
+rem All empty: the path stays on the letter's volume.
+call :copy_variable %~1 volume_walk_path
+if "%volume_walk_path:~-1%"=="\" set "volume_walk_path=%volume_walk_path:~0,-1%"
+set "volume_mount_path="
+set "volume_mounted_name="
+set "volume_problem="
+set "volume_walk_done="
+for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined volume_walk_done call :inspect_next_volume_directory
+if not defined volume_walk_done set "volume_problem=the path is more than %PATH_MAX_DEPTH% directories deep"
+exit /b 0
+
+:inspect_next_volume_directory
+rem Caller's scope (:find_volume_of_directory): the directory in
+rem volume_walk_path, then one level up. The "l" at position 9 of its
+rem attributes marks a reparse point (as in :inspect_evidence_link), so
+rem fsutil is started only for one. A directory that isn't there yet (a new
+rem location) is passed over. At the drive's root the walk is done.
+if "%volume_walk_path:~2%"=="" (set "volume_walk_done=1" & exit /b 0)
+set "volume_walk_attributes="
+set "volume_walk_parent="
+for %%A in ("%volume_walk_path%") do (
+    set "volume_walk_attributes=%%~aA"
+    set "volume_walk_parent=%%~dpA"
+)
+if not defined volume_walk_attributes call :is_directory volume_walk_path && set "volume_problem=whether %volume_walk_path% is a link couldn't be read"
+rem A substring of an empty variable would break the next line.
+if not defined volume_walk_attributes set "volume_walk_attributes=none"
+if "%volume_walk_attributes:~8,1%"=="l" call :read_reparse_point_of_volume
+if defined volume_problem set "volume_walk_done=1"
+if defined volume_mount_path set "volume_walk_done=1"
+if not defined volume_walk_done set "volume_walk_path=%volume_walk_parent:~0,-1%"
+exit /b 0
+
+:read_reparse_point_of_volume
+rem Caller's scope (:inspect_next_volume_directory): where the reparse point
+rem in volume_walk_path leads ("fsutil reparsepoint query", no admin needed;
+rem its forms: workshop fullscreen-2). The first line ends in the tag in any
+rem language. Tags from 0x8 and 0x9 (deduplication, cloud files) lead
+rem nowhere: nothing is set and the walk goes on. A junction and a mounted
+rem volume share 0xa0000003: the substitute name, the first line with a "?",
+rem is \??\Volume{GUID}\ and nothing more for a mounted volume.
+set "volume_problem=%volume_walk_path% is a junction, a symbolic link or another reparse point that can lead to another volume"
+"%tool_fsutil%" reparsepoint query "%volume_walk_path%" >"%temp_directory_probe%" 2>nul <nul || exit /b 0
+set "reparse_line_read="
+set "reparse_tag="
+for /f "usebackq tokens=*" %%L in ("%temp_directory_probe%") do if not defined reparse_line_read (
+    set "reparse_line_read=1"
+    for %%T in (%%L) do set "reparse_tag=%%T"
+)
+if not defined reparse_tag exit /b 0
+if /i "%reparse_tag:~0,3%"=="0x8" set "volume_problem="
+if /i "%reparse_tag:~0,3%"=="0x9" set "volume_problem="
+if /i not "%reparse_tag%"=="0xa0000003" exit /b 0
+set "reparse_target="
+for /f "usebackq tokens=1* delims=?" %%A in ("%temp_directory_probe%") do if not defined reparse_target set "reparse_target=%%B"
+if not defined reparse_target exit /b 0
+if /i not "%reparse_target:~0,8%"=="\Volume{" exit /b 0
+if not "%reparse_target:~44%"=="}\" exit /b 0
+set "volume_problem="
+set "volume_mount_path=%volume_walk_path%"
+set "volume_mounted_name=\\?%reparse_target%"
+exit /b 0
+
+:read_mounted_volume
+rem Caller's scope (:describe_volume): label, serial number and file system
+rem of volume_mounted_name, from one "fsutil fsinfo volumeinfo" (no admin
+rem needed: workshop fullscreen-2), into volume_label_line, volume_serial
+rem and filesystem_found, in the form VOL gives them. Its first line ends in
+rem the label, its second in the serial as 0x and hex digits, in any
+rem language. The path's own "\" is doubled inside the quotes: fsutil reads
+rem \" as a quote. A volume with no label leaves the space after the colon.
+rem volume_problem when it couldn't be read.
+set "volume_problem=the volume mounted at %volume_mount_path% couldn't be read"
+"%tool_fsutil%" fsinfo volumeinfo "%volume_mounted_name%\" >"%temp_directory_probe%" 2>nul <nul || exit /b 0
+set "mounted_line_read="
+set "mounted_label="
+for /f "usebackq tokens=1* delims=:" %%A in ("%temp_directory_probe%") do if not defined mounted_line_read (
+    set "mounted_line_read=1"
+    set "mounted_label=%%B"
+)
+if not defined mounted_label exit /b 0
+set "mounted_label=%mounted_label:~1%"
+set "mounted_serial="
+for /f "usebackq skip=1 tokens=*" %%L in ("%temp_directory_probe%") do if not defined mounted_serial for %%T in (%%L) do set "mounted_serial=%%T"
+if not defined mounted_serial exit /b 0
+if /i not "%mounted_serial:~0,2%"=="0x" exit /b 0
+set "mounted_serial=00000000%mounted_serial:~2%"
+set "mounted_serial=%mounted_serial:~-8%"
+for %%H in (A B C D E F) do call set "mounted_serial=%%mounted_serial:%%H=%%H%%"
+for /f "delims=0123456789ABCDEF" %%X in ("%mounted_serial%") do exit /b 0
+set "volume_serial=%mounted_serial:~0,4%-%mounted_serial:~4%"
+for /f "usebackq skip=2 tokens=*" %%L in ("%temp_directory_probe%") do for %%T in (%%L) do for %%F in (%KNOWN_FILESYSTEMS%) do (
+    if not defined filesystem_found if /i "%%~T"=="%%F" set "filesystem_found=%%F"
+)
+set "volume_label_line=Volume mounted at %volume_mount_path% has no label"
+if defined mounted_label set "volume_label_line=Volume mounted at %volume_mount_path% is %mounted_label%"
+set "volume_problem="
 exit /b 0
 
 :filesystem_from_fsutil  drive
@@ -4881,9 +5017,25 @@ rem fsutil couldn't read the side's file system (not elevated, it can't read
 rem the system volume; test round 8). Times are then compared exactly unless
 rem the other side needs /fft, so a FAT or exFAT volume could fail the metadata
 rem check: the warning says why in advance. The verdict is unaffected.
-set "msg=The %~1 volume's file system (%~2) couldn't be read"
+set "volume_place=%~2"
+if defined %~1_volume_mount_path call :copy_variable %~1_volume_mount_path volume_place
+set "msg=The %~1 volume's file system (%volume_place%) couldn't be read"
 if not defined is_elevated set "msg=%msg% (not elevated: fsutil can't read some volumes, such as the system volume)"
 set "msg=%msg%: if it is FAT or exFAT, last-modified times compared exactly can differ by up to 2 s and fail the metadata check."
+call :add_warning msg
+set "filesystem_warned_%~1=1"
+exit /b 0
+
+:warn_volume_not_determined  side
+rem The side's path leads through a link (:find_volume_of_directory), so its
+rem volume isn't known (issue 90): what the record then leaves out, and what
+rem isn't checked. A network drive's times are compared to 2 s anyway.
+call :copy_variable %~1_volume_problem volume_problem_text
+set "msg=The %~1's volume couldn't be determined (%volume_problem_text%): its label, serial number and file system aren't recorded"
+if "%~1"=="destination" set "msg=%msg%, and files too large for its file system aren't looked for before the copy"
+set "msg=%msg%."
+if not defined %~1_network_remote set "msg=%msg% Times are compared exactly unless the other side's file system or a network path calls for 2 s: if this volume is FAT or exFAT, they can differ by up to 2 s and fail the metadata check."
+set "msg=%msg% A path to the directory without a link gives them."
 call :add_warning msg
 set "filesystem_warned_%~1=1"
 exit /b 0
@@ -5181,14 +5333,20 @@ rem or "unknown": from "fsutil volume diskfree <drive>:" (the number after
 rem the first line's colon; the labels are localised, so the line is taken
 rem by position), else from DIR's last line (the third word from its end:
 rem "<n> Dir(s)  <bytes> bytes free" in any language), which also serves a
-rem network path. Thousands separators are removed and only digits are
+rem network path. Past a link or a mounted volume the letter's number is
+rem another volume's, and DIR's is right (workshop fullscreen-2; issue 90):
+rem only DIR is asked there.
+rem Thousands separators are removed and only digits are
 rem taken (:digits_only): nothing read is run. Delayed expansion is off, so
 rem the path stays as it is.
 setlocal DisableDelayedExpansion
 call :copy_variable %~1 free_space_directory
 set "free_bytes_text="
 set "free_space_drive=%free_space_directory:~0,2%"
-if defined tool_fsutil if "%free_space_drive:~1,1%"==":" (
+set "free_space_by_drive=%tool_fsutil%"
+if defined destination_volume_problem set "free_space_by_drive="
+if defined destination_volume_mount_path set "free_space_by_drive="
+if defined free_space_by_drive if "%free_space_drive:~1,1%"==":" (
     "%tool_fsutil%" volume diskfree %free_space_drive% >"%temp_free_space%" 2>nul <nul
     for /f "usebackq tokens=2 delims=:" %%A in ("%temp_free_space%") do if not defined free_bytes_text for /f "tokens=1" %%B in ("%%A") do set "free_bytes_text=%%B"
 )
@@ -5196,7 +5354,7 @@ call :digits_only free_bytes_text
 if not defined free_bytes_text (
     if "%free_space_directory:~-1%"=="\" set "free_space_directory=%free_space_directory:~0,-1%"
     set "free_bytes_last_line="
-    dir "%free_space_directory%\" >"%temp_free_space%" 2>nul
+    dir /a "%free_space_directory%\" >"%temp_free_space%" 2>nul
     for /f "usebackq tokens=*" %%L in ("%temp_free_space%") do set "free_bytes_last_line=%%L"
     call :third_word_from_end free_bytes_last_line free_bytes_text
     call :digits_only free_bytes_text
