@@ -398,10 +398,9 @@ like) never count as content.
 | D3 | Empty, or holds only a directory with the evidence directory's name | The destination |
 | D4 | Anything else | A directory in it named after the set (made if it isn't there) |
 
-   A directory inside a set, at any depth and by whatever path it is
-   reached, is refused unless it is the set's evidence directory (D2).
-   One too deep for the check to walk up to its drive or share root (it
-   walks up at most 256 directories) is refused too.
+   A directory inside a set, up to 256 directories deep and by whatever
+   path it is reached, is refused unless it is the set's evidence directory
+   (D2).
 
 2. State, the same whichever rule applied: a set directory holding the custody
    files is the same set (a rerun or an update; its evidence directory must
@@ -704,8 +703,8 @@ are shown under their counts; the plain output lists them all.
   flushes the rest. Elevated, Windows' file cache holds the copied files
   too (backup mode), so hashing may not reach the drive at all.
 - Prove that a destination is outside *raw* evidence (a directory with
-  no custody files above it) by every path. A destination
-  inside a set is refused at any depth and by any path; for raw evidence
+  no custody files above it) by every path. A destination inside a set is
+  refused by any path, up to 256 directories deep; for raw evidence
   a destination below a directory named like the evidence directory is
   refused (which also refuses a lab directory that merely shares the
   name: give another location), and so is one below a directory with the

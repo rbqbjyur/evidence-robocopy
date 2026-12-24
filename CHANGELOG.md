@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   couldn't be matched with the history; the Hash row when nothing was
   compared; the script copy being replaced; a record not confirmed in the
   destination. The verdicts are the same.
+- The time since the clock's last synchronisation is given in hours, from two
+  days on in days, and as "under 1 h" below one hour. Until now also in
+  seconds and minutes.
 
 ### Removed
 - A file whose path is too long for cmd and its tools (over about 4,000
@@ -58,6 +61,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the check after every copy still warn of them.
 - The header in the log of a run stopped before its header was written. That
   log, kept in `%TEMP%`, still gives the reason.
+- The refusal of a destination or relocation target more than 256 directories
+  deep. The checks for a set, or a directory named like the evidence
+  directory, above it still walk up 256 directories.
+- The clock warning for leap indicator 3 alone. The clock is still warned
+  about when its last synchronisation is unknown or over 168 hours old, or
+  its reference is the machine's own clock.
+- The second SHA-256 check of the history a run continued, made when the
+  run's own record couldn't be sealed or written and that history is written
+  beside the evidence instead. Such a run is a FAIL, and the next one checks
+  that history against the sealed run records.
+- The closing "any key" wait on a Windows without `timeout.exe`: input is
+  taken as redirected there, so the run ends without waiting.
+- The version of a script copy made by 1.x is no longer read; it is shown as
+  unknown.
 
 ## 2.10.0 - 2026-12-23
 
