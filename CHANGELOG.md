@@ -61,6 +61,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its run records and doesn't fit the destination's, into a destination set
   that has a history now stops before copying. Until now such a run could
   still copy, and failed in every case.
+- A copy of the script alone no longer makes a directory a set; the history
+  or the records directory does. With the script in the root of a drive, a set
+  on that drive was refused as a source, a directory on it as a destination
+  ("inside a set"), and so was one raw evidence directory of several. A script
+  copy beside one evidence directory and nothing else is still a set as the
+  source, given by either directory. A destination that holds only a script
+  copy is now a new set, without the question whether to continue. One that
+  holds a script copy beside a partial first copy, with neither history nor
+  run records, is now refused, as it already was without the script copy.
+- A source directory that holds a history or run records is taken as the set
+  directory when its parent holds them too. Until now that was refused, as was
+  any pair where each held some custody file, a script copy included ("Both
+  this directory and the directory above it hold custody files").
+- The message for a run's sealed history that doesn't fit the history a copy
+  continues also covers one that couldn't be read. The verdict is the same.
 
 ### Removed
 - A file whose path is too long for cmd and its tools (over about 4,000
