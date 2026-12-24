@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries on, and a file with such a path fails the run, with its record. In
   every version since 2.5.0.
 
+### Changed
+- The refusal for too little free space, and the one for a file too big for
+  the destination's file system, give sizes alone ("11.50 GiB needed"),
+  without the byte counts. The free-space check adds in whole millions of
+  bytes, rounded towards needing more: less than 4 MiB more than before.
+
 ### Removed
 - A file whose path is too long for cmd and its tools (over about 4,000
   characters) is no longer named in the log and the summary. The run still
