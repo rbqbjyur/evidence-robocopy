@@ -375,40 +375,47 @@ copied or hashed. Inside the evidence directory they are evidence.
 | Rule | Source given | It is |
 |------|--------------|-------|
 | S1 | Enter | The script's own directory is the set directory (offered only when it holds exactly one evidence directory). |
-| S2 | A directory holding the custody files | The set directory. |
-| S3 | A directory whose parent holds them | That set's evidence directory; the parent is the set directory. |
-| S4 | A directory with neither | Raw evidence: a first copy. |
+| S2 | A directory holding the history or the records directory, or a script copy beside one evidence directory and nothing else | The set directory. |
+| S3 | A directory whose parent is such a directory | That set's evidence directory; the parent is the set directory. |
+| S4 | Any other directory | Raw evidence: a first copy. |
+
+A set can be given by either path, its own or its evidence directory's. Apart
+from the start of a chain (a script copy beside one evidence directory and
+nothing else), a script copy alone doesn't make a directory a set: the script
+may lie in the root of a drive that holds sets or raw evidence. A history or a
+records directory decides first, in the directory given, then in its parent;
+where neither has one, a script copy is looked for in the same order.
 
 A set directory that holds more than one directory besides the custody files, or
-anything else unexpected, is refused, as is a directory that holds custody
-files when its parent does too. A directory that can't be listed (access
+anything else unexpected, is refused. A directory that can't be listed (access
 denied, or a device that isn't readable) is refused as well, as source or
 destination: what it holds can't be told.
 
 **Destination: where does the set go?** The destination must be an
 existing directory. Names are compared exactly (ignoring case, as Windows
 does). Two steps; junk names (`desktop.ini`, `.DS_Store` and the
-like) never count as content.
+like) and script copies never count as content.
 
 1. Layout: the first rule that fits gives the set directory. The evidence
    directory's name is looked for before the destination's contents.
 
 | Rule | Destination given | Set directory |
 |------|-------------------|------------|
-| D1 | Holds the custody files | The destination |
-| D2 | Has the evidence directory's name, and its parent holds the custody files or nothing else | Its parent (the destination is the evidence directory) |
+| D1 | Holds the history or the records directory | The destination |
+| D2 | Has the evidence directory's name, and its parent holds the history or the records directory, or nothing else | Its parent (the destination is the evidence directory) |
 | D3 | Empty, or holds only a directory with the evidence directory's name | The destination |
 | D4 | Anything else | A directory in it named after the set (made if it isn't there) |
 
    A directory inside a set, up to 256 directories deep and by whatever
    path it is reached, is refused unless it is the set's evidence directory
-   (D2).
+   (D2). A directory with a script copy in it, but neither the history nor the
+   records directory, is never taken as the evidence directory of a new set.
 
-2. State, the same whichever rule applied: a set directory holding the custody
-   files is the same set (a rerun or an update; its evidence directory must
-   have the same name; confirmed before copying). Otherwise it is a new set,
-   and it may hold nothing but an empty directory with the evidence directory's
-   name. Anything else is refused.
+2. State, the same whichever rule applied: a set directory holding the history
+   or the records directory is the same set (a rerun or an update; its
+   evidence directory must have the same name; confirmed before copying).
+   Otherwise it is a new set, and it may hold nothing but an empty directory
+   with the evidence directory's name. Anything else is refused.
 
 The evidence directory in the destination must be a directory: a junction, a
 symbolic link or a mounted volume in its place is refused, because the
@@ -427,9 +434,9 @@ path, so one directory under two paths of any kind (a share under two names,
 a subst drive, a junction) is refused. When they are one directory, that file
 has been in the source's set directory for the moment it took; it is created
 in the destination set directory only, which the ancestor check above has
-already found to be inside no set. For raw evidence, which has no custody files
-to find, the file IDs of the destination set directory and of each directory
-above it are read (`fsutil file queryfileid`) and compared with the source's:
+already found to be inside no set. For raw evidence, which has no history or
+run records to find (S4, or a script copy beside it), the file IDs of the
+destination set directory and of each directory above it are read (`fsutil file queryfileid`) and compared with the source's:
 a match on the same volume serial number, or on one that can't be told, is
 refused. So is a destination reached through a junction or a symbolic link,
 whose target can't be compared this way, and raw evidence given as such a
@@ -556,8 +563,8 @@ An interrupted run leaves a partial copy and, unless it was stopped while
 the record was being written (Usage), no run record in the destination; its
 log stays in `%TEMP%` (header "Log during run") unless that record was
 finished and holds it. A
-destination holding a partial copy without custody files is refused: delete
-the partial copy and run again. If the
+destination holding a partial copy without a history or run records is
+refused: delete the partial copy and run again. If the
 run record can't be sealed completely or written at the end, the
 destination gets the history the run continued, unchanged, the files stay
 in `%TEMP%`, and the exit code is FAIL. The run's log
@@ -702,8 +709,8 @@ are shown under their counts; the plain output lists them all.
   flushes the rest. Elevated, Windows' file cache holds the copied files
   too (backup mode), so hashing may not reach the drive at all.
 - Prove that a destination is outside *raw* evidence (a directory with
-  no custody files above it) by every path. A destination inside a set is
-  refused by any path, up to 256 directories deep; for raw evidence
+  no history or run records above it) by every path. A destination inside a
+  set is refused by any path, up to 256 directories deep; for raw evidence
   a destination below a directory named like the evidence directory is
   refused (which also refuses a lab directory that merely shares the
   name: give another location), and so is one below a directory with the

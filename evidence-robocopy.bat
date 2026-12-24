@@ -1122,7 +1122,9 @@ echo.
 echo Source: Enter takes the script's own directory as the set directory
 echo   (S1). A typed directory is a set directory if it holds the custody
 echo   files (S2), the set's evidence directory if its parent does (S3), or
-echo   raw evidence (S4, a first copy).
+echo   raw evidence (S4, a first copy). The history or the records directory
+echo   makes a directory a set; a copy of this script alone doesn't, unless it
+echo   lies beside one evidence directory and nothing else.
 echo Destination: an existing directory. The set directory is, by the first
 echo   rule that fits: the directory, if it holds custody files (D1); its
 echo   parent, if the directory has the evidence directory's name and the
@@ -2063,7 +2065,7 @@ set "evidence_link_state=none"
 if defined source_set_path call :inspect_evidence_link source_path
 if "%run_kind%"=="copy" goto accept_source_for_run_kind_copy
 if not defined source_set_path (
-    set "identify_problem=%run_kind_switch% takes a set (its set directory, or its evidence directory): this is raw evidence (no custody files here or in the directory above), with no record to verify against. A first copy makes one."
+    set "identify_problem=%run_kind_switch% takes a set (its set directory, or its evidence directory): this is raw evidence (no history or run records here or in the directory above), with no record to verify against. A first copy makes one."
     exit /b 1
 )
 if not "%evidence_link_state%"=="none" goto accept_source_for_run_kind_linked
@@ -2322,13 +2324,7 @@ rem with exactly one evidence directory and nothing unexpected.
 set "default_source_path="
 set "normalise_path_input=%script_dir%"
 call :normalise_path || exit /b 0
-set "inspect_directory_with_backslash=%normalise_path_with_backslash%"
-set "inspect_until_ruled_out=1"
-call :inspect_set_directory
-set "inspect_until_ruled_out="
-if defined inspect_unreadable exit /b 0
-if not "%inspect_evidence_count%"=="1" exit /b 0
-if not "%inspect_unexpected_count%"=="0" exit /b 0
+call :holds_one_evidence_directory normalise_path_with_backslash || exit /b 0
 set "default_source_path=%normalise_path_result%"
 exit /b 0
 
@@ -2341,29 +2337,27 @@ set "source_link_kind=none"
 set "source_identity_path="
 set "source_set_path="
 set "source_set_with_backslash="
-set "given_holds_custody_files="
-call :holds_custody_files source_given_with_backslash && set "given_holds_custody_files=1"
+call :holds_history_or_records source_given_with_backslash && goto identify_source_set_rule_s2
 set "normalise_path_input=%source_given_path%\.."
 set "source_parent_path="
 call :normalise_path
 if not errorlevel 1 if /i not "%normalise_path_result%"=="%source_given_path%" set "source_parent_path=%normalise_path_result%"
 set "source_parent_with_backslash="
 if defined source_parent_path set "source_parent_with_backslash=%normalise_path_with_backslash%"
-set "parent_holds_custody_files="
-if defined source_parent_path call :holds_custody_files source_parent_with_backslash && set "parent_holds_custody_files=1"
-if defined given_holds_custody_files if defined parent_holds_custody_files (
-    set "identify_problem=Both this directory and the directory above it hold custody files: type the set directory itself."
-    exit /b 1
-)
-if defined given_holds_custody_files goto identify_source_set_rule_s2
-if defined parent_holds_custody_files goto identify_source_set_rule_s3
-rem S4: no custody files here or above: raw evidence, a first copy.
+if defined source_parent_path call :holds_history_or_records source_parent_with_backslash && goto identify_source_set_rule_s3
+rem A raw master is a set too, given by its set directory or by its evidence
+rem directory. It is looked for only where neither directory holds a history
+rem or run records. The directory given comes first: with the script in a
+rem drive's root too, a raw master there is still the set.
+call :is_raw_master source_given_with_backslash && goto identify_source_set_rule_s2
+if defined source_parent_path call :is_raw_master source_parent_with_backslash && goto identify_source_set_rule_s3
+rem S4: no history or run records here or above: raw evidence, a first copy.
 set "source_path=%source_given_path%"
 set "source_with_backslash=%source_given_with_backslash%"
 call :refuse_linked_raw_source || exit /b 1
 call :name_directory_for_copy source_path evidence_directory_name
 set "set_directory_name=%evidence_directory_name%"
-set "source_set_rule=S4: raw evidence (no custody files here or in the directory above): a first copy"
+set "source_set_rule=S4: raw evidence (no history or run records here or in the directory above): a first copy"
 exit /b 0
 :identify_source_set_rule_s2
 rem S1/S2: the directory holds the custody files: it is the set directory.
@@ -2375,6 +2369,7 @@ call :check_set_directory_contents source || exit /b 1
 set "evidence_directory_name=%inspect_evidence_name%"
 set "source_path=%source_set_with_backslash%%evidence_directory_name%"
 set "source_with_backslash=%source_path%\"
+set "source_identity_path=%source_path%"
 call :name_directory_for_copy source_set_path set_directory_name
 set "source_set_rule=S2: the directory holds the custody files: it is the set directory"
 if defined default_source_taken set "source_set_rule=S1: the script's directory (Enter): it is the set directory"
@@ -2395,6 +2390,7 @@ if /i not "%inspect_evidence_name%"=="%source_given_name%" (
 set "evidence_directory_name=%inspect_evidence_name%"
 set "source_path=%source_given_path%"
 set "source_with_backslash=%source_given_with_backslash%"
+set "source_identity_path=%source_path%"
 call :name_directory_for_copy source_set_path set_directory_name
 set "source_set_rule=S3: the directory above holds the custody files: this is its evidence directory"
 exit /b 0
@@ -2490,10 +2486,10 @@ rem given is empty or holds only an empty evidence-named directory (D3), or
 rem is itself an empty evidence-named directory in an otherwise empty one
 rem (D2), those empty directories are removed and the set moved to the set
 rem directory's name: the same paths a copy accepts. Then checked as
-rem /relocate checks a target. A drive root as the set directory is never
-rem asked (it can't be removed). Exit 1 (with abort_reason) when the
-rem answers run out, the directory can't be removed or the target is
-rem refused.
+rem /relocate checks a target. A drive root as the set directory, or one
+rem holding a copy of the script, is never asked (it can't be removed).
+rem Exit 1 (with abort_reason) when the answers run out, the directory can't
+rem be removed or the target is refused.
 if not "%run_kind%"=="copy" exit /b 0
 if not defined source_set_path exit /b 0
 if defined default_source_taken exit /b 0
@@ -2501,6 +2497,7 @@ call :script_is_inside_set && exit /b 0
 if not "%source_set_path:~1,1%"==":" exit /b 0
 if not "%destination_set_path:~1,1%"==":" exit /b 0
 call :is_drive_root destination_set_with_backslash && exit /b 0
+call :holds_script_copy destination_set_with_backslash && exit /b 0
 call :describe_volume "%source_set_path:~0,2%" offer_source_volume_text offer_source_filesystem offer_source_serial offer_source_label_and_filesystem offer_source_network_remote
 call :describe_volume "%destination_set_path:~0,2%" offer_destination_volume_text offer_destination_filesystem offer_destination_serial offer_destination_label_and_filesystem offer_destination_network_remote
 if "%offer_source_serial%"=="n/a" exit /b 0
@@ -2686,8 +2683,8 @@ set "destination_given_name="
 for %%A in ("%destination_given_path%") do set "destination_given_name=%%~nxA"
 set "destination_given_is_evidence_name="
 if /i "%destination_given_name%"=="%evidence_directory_name%" set "destination_given_is_evidence_name=1"
-set "destination_parent_holds_custody_files="
-if defined destination_parent_path call :holds_custody_files destination_parent_with_backslash && set "destination_parent_holds_custody_files=1"
+set "destination_parent_is_set="
+if defined destination_parent_path call :holds_history_or_records destination_parent_with_backslash && set "destination_parent_is_set=1"
 rem The ancestors above the parent (D2 looks at the parent): a set
 rem anywhere above makes this a directory inside a set, refused (2.9.0,
 rem round 15.9).
@@ -2698,7 +2695,7 @@ set "destination_candidate_with_backslash=%destination_given_with_backslash%"
 rem D1: the destination holds custody files: it is the set directory.
 set "destination_layout_rule_id=D1"
 set "destination_layout_rule=D1: the directory holds custody files: it is the set directory"
-call :holds_custody_files destination_candidate_with_backslash && goto identify_destination_set_state
+call :holds_history_or_records destination_candidate_with_backslash && goto identify_destination_set_state
 
 rem Names are compared exactly, ignoring case only (as Windows file systems do):
 rem no partial or pattern matching. D2: the destination has the evidence
@@ -2707,20 +2704,25 @@ rem else: it is the evidence directory, and the directory above is the set
 rem directory. Any other directory inside a set is another set's: stop.
 set "destination_layout_rule_id=D2"
 set "destination_layout_rule=D2: the directory has the evidence directory's name: it is the evidence directory, and the directory above is the set directory"
-if defined destination_parent_holds_custody_files if not defined destination_given_is_evidence_name (
+if defined destination_parent_is_set if not defined destination_given_is_evidence_name (
     set "identify_problem=D2: the directory above holds custody files, so this directory is inside a set, but its name isn't the evidence directory's (%evidence_directory_name%): nothing is written into another set."
     exit /b 1
 )
 if not defined destination_given_is_evidence_name goto identify_destination_set_check_d3
 if not defined destination_parent_path goto identify_destination_set_check_d3
-if defined destination_parent_holds_custody_files goto identify_destination_set_rule_d2
+if defined destination_parent_is_set goto identify_destination_set_rule_d2
+rem With a copy of the script in it, the directory was meant as the set
+rem directory: as the evidence directory it would hold a file that isn't
+rem evidence, and the run would fail on it.
+call :holds_script_copy destination_candidate_with_backslash && goto identify_destination_set_check_d3
 set "inspect_directory_with_backslash=%destination_parent_with_backslash%"
 call :inspect_set_directory
 if defined inspect_unreadable call :refuse_unlistable_directory "D2: the directory above" || exit /b 1
 if "%inspect_evidence_count%%inspect_unexpected_count%"=="10" goto identify_destination_set_rule_d2
 
 rem D3: the destination is empty, or holds only a directory with the evidence
-rem directory's name (not itself a set directory): it is the set directory.
+rem directory's name (not itself a set directory, and without a copy of the
+rem script in it): it is the set directory.
 :identify_destination_set_check_d3
 set "destination_layout_rule_id=D3"
 set "destination_layout_rule=D3: the directory is empty or holds only a directory with the evidence directory's name: it is the set directory"
@@ -2730,7 +2732,7 @@ if defined inspect_unreadable call :refuse_unlistable_directory "D3: the directo
 if "%inspect_evidence_count%%inspect_unexpected_count%"=="00" goto identify_destination_set_state
 set "destination_child_with_backslash=%destination_candidate_with_backslash%%evidence_directory_name%\"
 if "%inspect_evidence_count%%inspect_unexpected_count%"=="10" if /i "%inspect_evidence_name%"=="%evidence_directory_name%" (
-    call :holds_custody_files destination_child_with_backslash || goto identify_destination_set_state
+    call :holds_history_or_records destination_child_with_backslash || call :holds_script_copy destination_child_with_backslash || goto identify_destination_set_state
 )
 
 rem D4: anything else: the set directory is a directory in it named after the
@@ -2750,7 +2752,7 @@ rem source copied into itself, over and over). Every ancestor from
 rem startPathVar upwards is looked at, startPathVar itself when checkStart
 rem is 1 (the destination's parent is D2's domain, so :identify_destination_set
 rem gives 0; a relocation target's parent is checked): one holding custody
-rem files (:holds_custody_files) makes the directory a directory inside a
+rem files (:holds_history_or_records) makes the directory a directory inside a
 rem set, which is refused, whatever path names it (nothing is written into
 rem another set). The walk reads only (IF EXIST per ancestor), at most
 rem PATH_MAX_DEPTH levels (:inspect_next_ancestor).
@@ -2762,7 +2764,7 @@ set "inside_set_found="
 set "inside_set_walk_done="
 if "%~2"=="1" (
     set "inside_set_ancestor_with_backslash=%inside_set_ancestor_path%\"
-    call :holds_custody_files inside_set_ancestor_with_backslash && set "inside_set_found=%inside_set_ancestor_path%"
+    call :holds_history_or_records inside_set_ancestor_with_backslash && set "inside_set_found=%inside_set_ancestor_path%"
 )
 if defined inside_set_found set "inside_set_walk_done=1"
 for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined inside_set_walk_done call :inspect_next_ancestor
@@ -2783,7 +2785,7 @@ if /i "%normalise_path_result%"=="%inside_set_ancestor_path%" set "inside_set_wa
 if defined inside_set_walk_done exit /b 0
 set "inside_set_ancestor_path=%normalise_path_result%"
 set "inside_set_ancestor_with_backslash=%normalise_path_with_backslash%"
-call :holds_custody_files inside_set_ancestor_with_backslash || exit /b 0
+call :holds_history_or_records inside_set_ancestor_with_backslash || exit /b 0
 set "inside_set_found=%inside_set_ancestor_path%"
 set "inside_set_walk_done=1"
 exit /b 0
@@ -2848,9 +2850,11 @@ rem shares the name is refused too, the reason given. The set directory
 rem itself isn't compared: D4 names a first copy's set directory after the
 rem evidence directory. String work only, no file system access, at most
 rem PATH_MAX_DEPTH levels (:inspect_next_name_ancestor).
+rem A raw master (:identify_source_set) is compared too: with no history and
+rem no run records, nothing above such a destination says it is in a set.
 rem Sets identify_problem and exits 1 on a refusal. Working variables
 rem below_name_*.
-if defined source_set_path exit /b 0
+if defined source_set_path call :holds_history_or_records source_set_with_backslash && exit /b 0
 if not "%run_kind%"=="copy" exit /b 0
 set "below_name_found="
 set "below_name_walk_done="
@@ -2905,7 +2909,7 @@ rem walk is the name rule's (:inspect_next_name_ancestor), which has just
 rem shown that it reaches the root. Sets identify_problem and exits 1 on a
 rem refusal. Working variables inside_source_*.
 set "source_containment_warning="
-if defined source_set_path exit /b 0
+if defined source_set_path call :holds_history_or_records source_set_with_backslash && exit /b 0
 if not "%run_kind%"=="copy" exit /b 0
 set "inside_source_unread_path="
 call :read_file_id source_identity_path inside_source_source_id
@@ -3172,10 +3176,10 @@ rem   holds custody files: an existing set; it must be a valid set directory
 rem     whose evidence directory (if any) has this evidence directory's name. A
 rem     rerun or update, confirmed before copying.
 rem   otherwise: a new set; it may hold nothing but an empty directory named
-rem     like the evidence directory (junk names aside).
+rem     like the evidence directory (junk names and script copies aside).
 rem On a problem, set identify_problem (naming the layout rule) and exit 1.
 call :is_directory destination_candidate_with_backslash || goto check_destination_set_state_new
-call :holds_custody_files destination_candidate_with_backslash || goto check_destination_set_state_new_existing
+call :holds_history_or_records destination_candidate_with_backslash || goto check_destination_set_state_new_existing
 set "inspect_directory_with_backslash=%destination_candidate_with_backslash%"
 call :inspect_set_directory
 call :check_set_directory_contents destination || goto check_destination_set_state_invalid_set
@@ -3200,9 +3204,13 @@ set "identify_problem=%destination_layout_rule_id%: %destination_candidate_path%
 exit /b 1
 :check_destination_set_state_new_evidence
 set "inspect_directory_with_backslash=%destination_candidate_with_backslash%%evidence_directory_name%\"
+rem :inspect_set_directory leaves script copies out; in an evidence directory
+rem one counts as a file.
+call :holds_script_copy inspect_directory_with_backslash && goto check_destination_set_state_evidence_not_empty
 call :inspect_set_directory
 if defined inspect_unreadable call :refuse_unlistable_directory "%destination_layout_rule_id%: the directory" || exit /b 1
 if "%inspect_evidence_count%%inspect_unexpected_count%"=="00" goto check_destination_set_state_new
+:check_destination_set_state_evidence_not_empty
 set "identify_problem=%destination_layout_rule_id%: the directory %destination_candidate_with_backslash%%evidence_directory_name% isn't empty and isn't part of a set: nothing is copied into it."
 exit /b 1
 :check_destination_set_state_new
@@ -3220,20 +3228,47 @@ set "destination_path=%destination_set_with_backslash%%evidence_directory_name%"
 set "destination_with_backslash=%destination_path%\"
 set "destination_set_rule=%destination_layout_rule%"
 set "destination_was_empty=%~1"
-set "destination_state_text=new set (empty, or only an empty evidence directory)"
+set "destination_state_text=new set (empty, or only an empty evidence directory; script copies aside)"
 if "%~1"=="0" set "destination_state_text=holds this set already (rerun or update; user chose to continue)"
 exit /b 0
 
-:holds_custody_files  directoryWithBackslashVar
-rem Exit 0 if the directory holds a custody file: the history, the records
-rem directory, or a copy of the script.
+:holds_history_or_records  directoryWithBackslashVar
+rem Exit 0 if the directory holds the history or the records directory: it is
+rem a set directory. A copy of the script alone doesn't make it one (2.11.0;
+rem owner, 2026-12-23): the script may lie in the root of any drive.
 setlocal EnableDelayedExpansion
 set "directory=!%~1!"
 if exist "!directory!!HISTORY_FILE_NAME!" (endlocal & exit /b 0)
 set "custody_records_directory=!directory!!RECORDS_DIR_NAME!"
 call :is_directory custody_records_directory && (endlocal & exit /b 0)
-if exist "!directory!!SCRIPT_FILE_PREFIX!*!SCRIPT_FILE_EXT!" (endlocal & exit /b 0)
 endlocal & exit /b 1
+
+:holds_script_copy  directoryWithBackslashVar
+rem Exit 0 if the directory holds a copy of the script, of any version.
+setlocal EnableDelayedExpansion
+if exist "!%~1!!SCRIPT_FILE_PREFIX!*!SCRIPT_FILE_EXT!" (endlocal & exit /b 0)
+endlocal & exit /b 1
+
+:is_raw_master  directoryWithBackslashVar
+rem Caller's scope. Exit 0 if the directory holds a copy of the script beside
+rem one evidence directory and nothing else: how a chain of copies starts,
+rem before there is a history.
+call :holds_script_copy %~1 || exit /b 1
+call :holds_one_evidence_directory %~1 || exit /b 1
+exit /b 0
+
+:holds_one_evidence_directory  directoryWithBackslashVar
+rem Caller's scope. Exit 0 if the directory could be listed and holds exactly
+rem one directory besides the records directory, and nothing unexpected
+rem (:inspect_set_directory).
+call :copy_variable %~1 inspect_directory_with_backslash
+set "inspect_until_ruled_out=1"
+call :inspect_set_directory
+set "inspect_until_ruled_out="
+if defined inspect_unreadable exit /b 1
+if not "%inspect_evidence_count%"=="1" exit /b 1
+if not "%inspect_unexpected_count%"=="0" exit /b 1
+exit /b 0
 
 :inspect_set_directory
 rem Caller's scope, fixed names. IN inspect_directory_with_backslash. OUT
@@ -6656,7 +6691,7 @@ set "row_pending_text=see %RECORD_FILE_PREFIX%%row_run%.sha256"
 rem A copy cut short would still be the history's beginning, so only a whole
 rem one is compared.
 call :write_history_with_seal row_sealed_history row_pending_text row_seal temp_history_filled && call :history_starts_with history_check_history temp_history_filled && exit /b 0
-set "finding=Run records: run %row_run%'s sealed history doesn't match the history this run continues, up to that run."
+set "finding=Run records: run %row_run%'s sealed history couldn't be matched with the history this run continues, up to that run (usual causes: they differ, or one of them couldn't be read)."
 call :history_problem finding
 exit /b 0
 
