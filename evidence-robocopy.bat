@@ -1270,8 +1270,6 @@ rem   unexpected_listing_lines   listing lines that weren't a path in the
 rem                              directory
 rem   hash_check_incomplete      1 if a listing, certutil or the reference
 rem                              record was unavailable
-rem   reference_unreadable       1 if the reference record (/nonforensic:
-rem                              this run's source hashes) couldn't be read
 rem   metadata_differ_count      files the metadata check listed
 rem   metadata_check_incomplete  1 if the metadata check itself failed
 rem   metadata_check_ran         defined once the metadata check has run
@@ -1303,7 +1301,7 @@ for %%V in (copy_exit_codes copy_custody_exit_codes hashed_count_source hashed_c
 for %%V in (copy_files_copied copy_files_skipped copy_files_failed copy_files_mismatch copy_files_extras copy_files_total copy_passes_counted copy_counts_missing) do set "%%V=0"
 for %%V in (hashed_units_source hashed_units_destination hashed_units_custody listing_units_total) do set "%%V=0"
 for %%V in (metadata_differ_count metadata_check_incomplete reference_row_count match_count differ_count missing_count) do set "%%V=0"
-for %%V in (unreadable_count invalid_row_count added_file_count reference_seal_failed reference_unreadable utc_clock_failed) do set "%%V=0"
+for %%V in (unreadable_count invalid_row_count added_file_count reference_seal_failed utc_clock_failed) do set "%%V=0"
 for %%V in (run_record_count run_record_file_match_count run_record_problem_count history_row_count) do set "%%V=0"
 set "run_records_checked="
 set "run_records_warned="
@@ -3593,13 +3591,7 @@ rem the move (:relocate_set): making it first would put the moved set
 rem inside it.
 call :is_directory destination_set_with_backslash || mkdir "%destination_set_path%" >nul 2>&1
 call :is_directory destination_set_with_backslash && exit /b 0
-rem The directory given at the prompt was there then: gone now, the
-rem destination can't be reached (a share or a device gone; round 15.8).
-call :is_directory destination_given_with_backslash || (
-    set "abort_reason=The destination (%destination_given_path%) can't be reached any more: it was there when it was given (a network share or a device gone since?). Nothing was copied, and no record was written."
-    exit /b 1
-)
-set "abort_reason=Could not create the destination set directory."
+set "abort_reason=The destination set directory (%destination_set_path%) couldn't be created. Usual causes: access denied, a disk that is full or write-protected, a network share or a device gone. Nothing was copied, and no record was written."
 exit /b 1
 
 :init_plain_run
@@ -3868,10 +3860,7 @@ if exist "%resolve_beside_path%" call :history_matches_records resolve_beside_pa
     set "%~1_history_origin=beside"
     exit /b 0
 )
-set "%~1_history_problem=the history beside the evidence (%HISTORY_FILE_NAME%) doesn't match the sealed run records"
-rem One that couldn't be read is named as such (2.9.2, round 14.9;
-rem section 5.13: never "doesn't match").
-if exist "%resolve_beside_path%" call :copy_for_reading resolve_beside_path temp_custody_copy || set "%~1_history_problem=the history beside the evidence (%HISTORY_FILE_NAME%) couldn't be read (access denied, empty, or the device isn't readable)"
+set "%~1_history_problem=the history beside the evidence (%HISTORY_FILE_NAME%) couldn't be matched with the sealed run records (usual causes: they differ, or one of them couldn't be read)"
 if not exist "%resolve_beside_path%" set "%~1_history_problem=there is no history beside the evidence (%HISTORY_FILE_NAME%), though there are run records"
 call :find_newest_sealed_history %~1 && goto resolve_set_history_sealed
 if not exist "%resolve_beside_path%" (
@@ -6463,7 +6452,6 @@ if "%run_mode%"=="nonforensic" set "msg=[FAIL] This run's hashes of the source c
 call :show_and_log msg
 call :remember_problem msg
 set "hash_check_incomplete=1"
-set "reference_unreadable=1"
 exit /b 0
 
 :compare_identical_records
@@ -6838,8 +6826,7 @@ if exist "%row_seal_path%" call :get_sha256 row_seal_path row_seal_sha256
 rem No seal at all is a failure of the run record's own check; when only
 rem choosing a history (quiet), it means this history can't be shown to match.
 if not exist "%row_seal_path%" if "%history_check_mode%"=="quiet" set "history_check_problem=1"
-set "finding=Run records: run %row_run%'s seal doesn't have the SHA-256 the history records for it."
-if exist "%row_seal_path%" if not defined row_seal_sha256 set "finding=Run records: run %row_run%'s seal couldn't be read (access denied, or the device isn't readable), so it can't be compared with the SHA-256 the history records for it."
+set "finding=Run records: run %row_run%'s seal couldn't be matched with the SHA-256 the history records for it (usual causes: it differs, or it couldn't be read)."
 if exist "%row_seal_path%" if /i not "%row_seal_sha256%"=="%row_seal%" call :history_problem finding
 set "row_sealed_history=%row_run_dir%\%RECORD_FILE_PREFIX%%row_run%_history.csv"
 rem A missing sealed history is a file missing from a sealed run record,
@@ -7477,11 +7464,9 @@ if "%run_mode%"=="forensic" if %added_file_count% gtr 0 set "result_hash=%hash_s
 rem A reference whose run record fails its checks can't be relied on, even
 rem if every file matches it: say so first, so the status can't be misread.
 if %reference_seal_failed% neq 0 set "result_hash=%hash_status%: the reference record's run record failed its checks, so the reference can't be relied on; %match_count% of %reference_row_count% %reference_label% match it"
-rem A reference that couldn't be read compared nothing: that is the reason,
-rem so it leads (2.9.2, round 15.12: "0 of 0 files" read as a record
-rem listing nothing).
-if %reference_unreadable% neq 0 set "result_hash=%hash_status%: the reference record couldn't be read, so the destination wasn't compared with it"
-if "%run_mode%"=="nonforensic" if %reference_unreadable% neq 0 set "result_hash=%hash_status%: this run's hashes of the source couldn't be read back, so the destination wasn't compared with them"
+rem An incomplete check with no row of the reference read: said so, since
+rem "0 of 0 files" reads as a record listing nothing (round 15.12).
+if %hash_check_incomplete% neq 0 if %reference_row_count% equ 0 set "result_hash=%hash_status%: the check is incomplete, and no file was matched with the destination"
 rem Nothing to verify: that is the reason, so it leads (the counts are 0).
 if "%run_mode%"=="forensic" if %hash_check_incomplete% equ 0 if %reference_row_count% equ 0 set "result_hash=%hash_status%: nothing was verified: the reference record lists no files"
 if "%run_mode%"=="nonforensic" if %hash_check_incomplete% equ 0 if %reference_row_count% equ 0 set "result_hash=%hash_status%: nothing was verified: the source holds no files"
@@ -7614,10 +7599,7 @@ if defined chosen_copy_sha256 if /i "%chosen_copy_sha256%"=="%destination_copy_s
 if "%script_copy_route%"=="this_script" set "script_copy_replaces=1"
 set "destination_copy_version_text=version unknown"
 if defined destination_copy_version set "destination_copy_version_text=version %destination_copy_version%"
-set "destination_copy_difference=a different SHA-256"
-if not defined destination_copy_sha256 set "destination_copy_difference=its SHA-256 couldn't be read"
-if not defined chosen_copy_sha256 set "destination_copy_difference=not compared: the SHA-256 of the copy to place couldn't be read"
-set "result_script_copy=%result_script_copy%, replacing the copy there (%destination_copy_version_text%, %destination_copy_difference%)"
+set "result_script_copy=%result_script_copy%, replacing the copy there (%destination_copy_version_text%, not shown to be the same by SHA-256)"
 exit /b 0
 
 :stage_script_copy
@@ -8040,9 +8022,7 @@ exit /b 0
 
 :check_record_in_destination  nameVar  stagedDirVar  destinationPrefixVar
 rem One staged file: add 1 to records_matching if the destination holds it
-rem with the same SHA-256, else say which it is: not there, there but not
-rem readable, the staged file not readable, or different (2.9.2: one
-rem message said "not there, or it differs" for all four).
+rem with the same SHA-256, else a warning by name.
 setlocal EnableDelayedExpansion
 set "staged_path=!%~2!\!%~1!"
 set "destination_copy_path=!%~3!!%~1!"
@@ -8051,11 +8031,7 @@ set "destination_sha256="
 call :get_sha256 staged_path staged_sha256
 if exist "!destination_copy_path!" call :get_sha256 destination_copy_path destination_sha256
 if defined staged_sha256 if /i "!staged_sha256!"=="!destination_sha256!" (endlocal & set /a "records_matching+=1" & exit /b 0)
-set "msg=[WARN] In the destination, but it differs from the staged record: !%~1!"
-if not defined destination_sha256 set "msg=[WARN] In the destination, but it couldn't be read back (access denied, or the device isn't readable): !%~1!"
-if not exist "!destination_copy_path!" set "msg=[WARN] Not in the destination: !%~1!"
-if not defined staged_sha256 set "msg=[WARN] The staged record couldn't be read (access denied, or the device isn't readable), so its copy in the destination can't be compared with it: !%~1!"
-call :is_directory destination_set_with_backslash || set "msg=[WARN] Couldn't be read back (the destination set directory can't be reached): !%~1!"
+set "msg=[WARN] Not confirmed in the destination (usual causes: not there, different from the staged file, or one of the two couldn't be read): !%~1!"
 call :show_write_back_problem msg
 endlocal & exit /b 0
 
