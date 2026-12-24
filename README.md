@@ -168,11 +168,14 @@ times and the prompts twice, and waits are shortened.
   the legacy console), a run takes place on the console's second screen,
   from the first question to the result, laid out for the window at each
   redraw (make the window larger at any time, maximise it, or make it
-  smaller again). The header and the summary go to the log. Each question
-  stands under the answers given so far; after the last one, a line names
-  the check in hand. While the run works, the progress block is always
-  there, under a title naming menard and the version: the RESULT (pending
-  until the verdict), each check of the result block with its status or a
+  smaller again). The header and the summary go to the log. The source and
+  the destination are typed into two boxes on one page. Once the source is
+  given, this computer and the source are checked, which takes some seconds,
+  and their warnings are listed below the boxes before the destination is
+  asked for; the destination's join them after it. Any other question comes
+  below the boxes. While the run works, the progress block is always there,
+  under a title naming menard and the version: the RESULT (pending until the
+  verdict), each check of the result block with its status or a
   progress bar with an estimate of the time left (from the average rate
   since that stage began; the hashing bars count bytes, with a fixed share
   per file), the file being copied (with robocopy's percentage within each
@@ -188,8 +191,8 @@ times and the prompts twice, and waits are shortened.
   its tag there (the destination's FAT32 file system, a clock not
   synchronised, an older script: yellow; the elevation notice: cyan). A
   window under 80 x 24 shows one line asking for a larger one, and the
-  progress returns once it has it. Redrawn every 5 s (`/redraw <seconds>`
-  sets 1 to 60).
+  progress returns once it has it; a question waits until then. Redrawn
+  every 5 s (`/redraw <seconds>` sets 1 to 60).
 
   At the end the result block takes the progress block's place, with the
   seal's SHA-256, the log's location and, in the rows left, the failures
