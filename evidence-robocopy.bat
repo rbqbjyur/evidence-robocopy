@@ -3700,24 +3700,23 @@ rem directory holding it), history_row_count, reference_run (row 1),
 rem previous_run_* (the newest row) and source_last_* (the source history's
 rem newest row, for the location check). A source set with run records but
 rem no usable history sets history_base_missing: the Run records check fails
-rem and the history starts again with this run, never silently.
+rem and the history starts again with this run, never silently. Where the
+rem destination set has a history, the run stops instead: exit 1, with
+rem abort_reason (:choose_history_base).
 set "source_history_path="
 set "source_history_origin=none"
 set "source_history_problem="
 set "source_history_sealed_run="
-set "source_history_superseded="
 if defined source_set_path call :resolve_set_history source
 if "%source_history_origin%"=="missing" set "history_base_missing=1"
 rem A check's destination is the set itself (resolved once, as the
 rem source); a relocation's doesn't exist yet: neither has a history of
 rem its own to choose from.
 if "%run_kind%"=="copy" (call :resolve_set_history destination) else call :clear_destination_history
-call :continue_destination_history_instead && goto read_history_base_chosen
 set "history_base_path=%source_history_path%"
 set "history_base_side=source"
 set "history_base_set_with_backslash=%source_set_with_backslash%"
-if not defined history_base_missing if defined destination_history_path call :choose_history_base || exit /b 1
-:read_history_base_chosen
+if defined destination_history_path call :choose_history_base || exit /b 1
 rem The history continued is copied into this run's record at the end
 rem (:write_history); its SHA-256 now pins what was checked (2.8.2).
 if defined history_base_path call :get_sha256 history_base_path history_base_sha256
@@ -3748,29 +3747,15 @@ set "destination_history_sealed_run="
 set "destination_records_unreadable="
 exit /b 0
 
-:continue_destination_history_instead
-rem Caller's scope (:read_history). On a rerun or update the source's history
-rem may be unusable (missing, or matching no run records) while the
-rem destination set's history matches its own run records. Then this run
-rem continues the destination's history and reports the source's problem as
-rem a Run records failure, instead of starting the history again, which would
-rem leave the destination's good run records outside it (owner, 2026-10-16,
-rem after the review). Exit 0 if that applies, with the history base set.
-if not "%source_history_origin%"=="missing" if not "%source_history_origin%"=="unverified" exit /b 1
-if not "%destination_history_origin%"=="beside" if not "%destination_history_origin%"=="sealed" exit /b 1
-set "history_base_missing="
-set "source_history_superseded=1"
-set "history_base_path=%destination_history_path%"
-set "history_base_side=destination"
-set "history_base_set_with_backslash=%destination_set_with_backslash%"
-exit /b 0
-
 :choose_history_base
 rem Caller's scope (:read_history). The destination set already holds a
 rem history (a rerun or an update). If it continues the source's history
 rem (or the source has none), it is the starting point; if the source's
 rem continues it, the source's is. Otherwise they are different lines of
-rem copies, and sets are never mixed: stop before copying.
+rem copies, and sets are never mixed: stop before copying. A source set
+rem whose history is lost stops too (owner, 2026-12-24): starting the
+rem history again would replace the destination's good one.
+if defined history_base_missing goto choose_history_base_source_unusable
 if not defined source_history_path (
     set "history_base_path=%destination_history_path%"
     set "history_base_side=destination"
@@ -3784,7 +3769,11 @@ call :history_starts_with destination_history_path source_history_path && (
     exit /b 0
 )
 call :history_starts_with source_history_path destination_history_path && exit /b 0
+if "%source_history_origin%"=="unverified" goto choose_history_base_source_unusable
 set "abort_reason=The destination set's history and the source set's history are different lines of copies (neither continues the other): sets are never mixed. Run again with another destination."
+exit /b 1
+:choose_history_base_source_unusable
+set "abort_reason=The source set's history can't be used: neither the one beside the evidence (%HISTORY_FILE_NAME%) nor the newest sealed one could be matched with its run records (usual causes: missing, altered, or not readable). The destination set has a history of its own, which a copy from this source can't continue: sets are never mixed. Run again with another destination."
 exit /b 1
 
 :resolve_set_history  side
@@ -3924,8 +3913,8 @@ call :copy_variable %~1_history_problem set_aside_problem
 call :copy_variable %~1_history_sealed_run set_aside_run
 set "set_aside_text="
 if "%set_aside_origin%"=="sealed" set "set_aside_text=Run records: in the %~1 set, %set_aside_problem%. This run continues from the newest sealed history instead (run %set_aside_run%), which matches the run records, and writes the destination a complete history built from it."
-if "%set_aside_origin%"=="unverified" set "set_aside_text=Run records: in the %~1 set, %set_aside_problem%, and the newest sealed history isn't usable either (missing, unreadable, or it doesn't match them): this run continues from it as found."
-if "%~1"=="source" if defined source_history_superseded set "set_aside_text=Run records: in the source set, %set_aside_problem%, and the newest sealed history there isn't usable either (missing, unreadable, or it doesn't match them). This rerun continues from the destination set's history instead, which matches its run records."
+if "%set_aside_origin%"=="unverified" set "set_aside_text=Run records: in the %~1 set, %set_aside_problem%, and the newest sealed history isn't usable either (usual causes: missing, unreadable, or it doesn't match them): this run continues from the history beside the evidence as found."
+if "%set_aside_origin%"=="unverified" if not "%history_base_side%"=="%~1" set "set_aside_text=Run records: in the %~1 set, %set_aside_problem%, and the newest sealed history there isn't usable either (usual causes: missing, unreadable, or it doesn't match them). This rerun continues from the %history_base_side% set's history instead, which begins with the same runs."
 if defined %~1_records_unreadable set "set_aside_text=Run records: in the %~1 set, the records directory (%RECORDS_DIR_NAME%) couldn't be listed (access denied, or the device isn't readable): its run records can't be checked, and no history can be matched to them."
 if not defined set_aside_text exit /b 0
 if "%~2"=="before" (

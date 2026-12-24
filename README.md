@@ -544,12 +544,12 @@ isn't a run's UTC time fails the Run records check.
 
 A rerun into the same destination is a full run (robocopy copies what
 differs; every file is verified) and gets its own row, e.g. run 3 FAIL,
-run 4 PASS. A destination set whose history doesn't continue the source's
-is refused before copying: sets are never mixed. If the source's history is
-unusable but the destination's matches its run records, a rerun continues
-the destination's history and the copy fails for the source's problem. The
-history follows this copy's line of descent: copies branched off earlier
-don't see each other.
+run 4 PASS. A destination set is refused before copying if neither its
+history nor the source's continues the other: sets are never mixed. So is a
+rerun from a source set whose history is lost (none beside the evidence, and
+no usable sealed one) into a destination set that has one: the copy would
+replace it. The history follows this copy's line of descent: copies
+branched off earlier don't see each other.
 
 An interrupted run leaves a partial copy and, unless it was stopped while
 the record was being written (Usage), no run record in the destination; its
