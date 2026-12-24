@@ -4299,12 +4299,12 @@ if "%utc_clock_failed%"=="1" (
     call :add_warning msg
 )
 if defined destination_filesystem if defined FILESYSTEM_WARNING_%destination_filesystem% call :warn_destination_filesystem
-rem A network drive's file system can't be read and its times are compared
-rem to 2 s (:check_metadata), so the warning's reason doesn't apply to it.
+rem A drive letter whose file system can't be read (not elevated, the system
+rem volume's; a subst letter's) gets no warning: robocopy itself allows a
+rem FAT or exFAT destination there 2 s (seen on Windows 11 25H2), but not one
+rem behind a link.
 if defined source_volume_problem call :warn_volume_not_determined source
 if defined destination_volume_problem call :warn_volume_not_determined destination
-if not defined source_volume_problem if not defined source_filesystem if not "%source_volume_serial%"=="n/a" if not defined source_network_remote call :warn_unknown_filesystem source "%source_path:~0,2%"
-if not defined destination_volume_problem if not defined destination_filesystem if not "%destination_volume_serial%"=="n/a" if not defined destination_network_remote call :warn_unknown_filesystem destination "%destination_volume_directory:~0,2%"
 call :check_write_mode
 call :find_drive_root_housekeeping source yes
 call :find_drive_root_housekeeping destination yes
@@ -5010,20 +5010,6 @@ setlocal DisableDelayedExpansion
 set "mapping_remote="
 if defined tool_net for /f "tokens=1,* delims=\" %%A in ('2^>nul ^<nul "%tool_net%" use %~1') do if not defined mapping_remote if not "%%B"=="" set "mapping_remote=\\%%B"
 endlocal & set "%~2=%mapping_remote%"
-exit /b 0
-
-:warn_unknown_filesystem  side  drive
-rem fsutil couldn't read the side's file system (not elevated, it can't read
-rem the system volume; test round 8). Times are then compared exactly unless
-rem the other side needs /fft, so a FAT or exFAT volume could fail the metadata
-rem check: the warning says why in advance. The verdict is unaffected.
-set "volume_place=%~2"
-if defined %~1_volume_mount_path call :copy_variable %~1_volume_mount_path volume_place
-set "msg=The %~1 volume's file system (%volume_place%) couldn't be read"
-if not defined is_elevated set "msg=%msg% (not elevated: fsutil can't read some volumes, such as the system volume)"
-set "msg=%msg%: if it is FAT or exFAT, last-modified times compared exactly can differ by up to 2 s and fail the metadata check."
-call :add_warning msg
-set "filesystem_warned_%~1=1"
 exit /b 0
 
 :warn_volume_not_determined  side

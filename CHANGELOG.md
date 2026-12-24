@@ -136,6 +136,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   log, kept in `%TEMP%`, still gives the reason.
 - The refusal of a destination or relocation target more than 256 directories
   deep. The check for a set above it still walks up 256 directories.
+- The warning that a volume's file system couldn't be read. Every copy from or
+  to `C:` without elevation gave it, and `C:` is NTFS, so its reason (FAT and
+  exFAT keep times to 2 s) didn't apply. A `subst` letter gave it too, but
+  robocopy allowed a FAT32 copy there the 2 s by itself. The log's Volume line
+  still says "file system unknown". A path through a junction or a symbolic
+  link has a warning of its own (above).
 - The clock warning for leap indicator 3 alone. The clock is still warned
   about when its last synchronisation is unknown or over 168 hours old, or
   its reference is the machine's own clock.
@@ -165,8 +171,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   doesn't list; until now it warned of them and could pass. The same goes
   for a set in which an earlier version wrote the list.
 - `chkntfs` as a second way to read a volume's file system where `fsutil`
-  can't. Where `fsutil` failed in testing, `chkntfs` failed too. A file
-  system that can't be read is a warning, as before.
+  can't. Where `fsutil` failed in testing, `chkntfs` failed too.
 - `/update` no longer compares the download's version line with the release.
   The download's SHA-256 must still be the published one.
 - After `/update` has replaced the script from an open Command Prompt, that
