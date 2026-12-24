@@ -115,6 +115,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory when its parent holds them too. Until now that was refused, as was
   any pair where each held some custody file, a script copy included ("Both
   this directory and the directory above it hold custody files").
+- The warnings come in another order in the log and the summary: this
+  computer's and the source's first, then the update check's, the time's and
+  the destination's.
 - The message for a run's sealed history that doesn't fit the history a copy
   continues also covers one that couldn't be read. The verdict is the same.
 
