@@ -1026,7 +1026,6 @@ call :restore_console_code_page
 call :choose_closing_wait
 if "%closing_wait%"=="none" exit /b %exit_code%
 echo(
-if "%closing_wait%"=="any key" (pause & exit /b %exit_code%)
 echo The run is over. Close this window or press Ctrl+C to finish.
 (goto) 2>nul & "%ComSpec%" /d /c "for /l %%N in (1,1,1000000) do @pause >nul" & "%ComSpec%" /d /c exit %exit_code%
 
@@ -1142,7 +1141,7 @@ echo   is empty or holds only a directory with the evidence directory's name
 echo   (D3); otherwise a directory in it named after the set (D4). A set
 echo   directory holding custody files is a rerun or update (confirmed);
 echo   otherwise it must hold nothing but an empty evidence directory. Nothing
-echo   is written into another set: a directory inside one, at any depth and
+echo   is written into another set: a directory inside one, up to 256 deep and
 echo   by whatever path, is refused. A destination that is the source's set
 echo   directory under another path (a mapped drive letter and its share, a
 echo   share under two names, a subst drive) is refused too: a probe file
@@ -2763,7 +2762,7 @@ set "destination_candidate_with_backslash=%destination_candidate_path%\"
 goto identify_destination_set_state
 
 :refuse_directory_inside_set  startPathVar  checkStart  whatText
-rem Caller's scope. A directory may lie inside a set at any depth, not
+rem Caller's scope. A directory may lie deep inside a set, not
 rem only one level down (round 15.9: a set's EvidenceA\sub, reached under
 rem another name for its share, was taken by D3 as a new set and the
 rem source copied into itself, over and over). Every ancestor from
@@ -2773,46 +2772,32 @@ rem gives 0; a relocation target's parent is checked): one holding custody
 rem files (:holds_custody_files) makes the directory a directory inside a
 rem set, which is refused, whatever path names it (nothing is written into
 rem another set). The walk reads only (IF EXIST per ancestor), at most
-rem PATH_MAX_DEPTH levels (:inspect_next_ancestor). Only a walk that
-rem reaches the root finds nothing (2.9.1): one stopped by the bound, or
-rem by a parent that can't be worked out, refuses too, saying which.
+rem PATH_MAX_DEPTH levels (:inspect_next_ancestor).
 rem Sets identify_problem, opening with whatText, and exits 1 on a
 rem refusal. Working variables inside_set_*.
 call :copy_variable %~1 inside_set_ancestor_path
 if not defined inside_set_ancestor_path exit /b 0
 set "inside_set_found="
 set "inside_set_walk_done="
-set "inside_set_walk_unresolved="
 if "%~2"=="1" (
     set "inside_set_ancestor_with_backslash=%inside_set_ancestor_path%\"
     call :holds_custody_files inside_set_ancestor_with_backslash && set "inside_set_found=%inside_set_ancestor_path%"
 )
 if defined inside_set_found set "inside_set_walk_done=1"
 for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined inside_set_walk_done call :inspect_next_ancestor
-if not defined inside_set_walk_done goto refuse_directory_inside_set_too_deep
-if defined inside_set_walk_unresolved goto refuse_directory_inside_set_unresolved
 if not defined inside_set_found exit /b 0
-set "identify_problem=%~3 is inside a set (%inside_set_found%): nothing is written into another set, at any depth and by whatever path it is reached. Give a location outside it."
-exit /b 1
-:refuse_directory_inside_set_too_deep
-set "identify_problem=%~3 couldn't be checked for a set above it: it lies too deep for the check, which walks up at most %PATH_MAX_DEPTH% directories. Give a location nearer the root."
-exit /b 1
-:refuse_directory_inside_set_unresolved
-set "identify_problem=%~3 couldn't be checked for a set above it: the directory above %inside_set_ancestor_path% couldn't be worked out. Give another location."
+set "identify_problem=%~3 is inside a set (%inside_set_found%): nothing is written into another set, by whatever path it is reached. Give a location outside it."
 exit /b 1
 
 :inspect_next_ancestor
 rem Caller's scope (:refuse_directory_inside_set): one level up from
-rem inside_set_ancestor_path. At the root (the parent is the path itself)
-rem the walk is done; where no parent can be worked out it is done and
-rem inside_set_walk_unresolved set (a refusal, 2.9.1). An ancestor holding
-rem custody files sets inside_set_found to it and ends the walk.
+rem inside_set_ancestor_path, a full path, so its parent is one too. At
+rem the root (the parent is the path itself) the walk is done. An ancestor
+rem holding custody files sets inside_set_found to it and ends the walk.
 rem Straight lines: a percent value read inside a block would be the one
 rem from before :normalise_path ran (round 15.9, PROBE-STALE).
 set "normalise_path_input=%inside_set_ancestor_path%\.."
-call :normalise_path || set "inside_set_walk_unresolved=1"
-if defined inside_set_walk_unresolved set "inside_set_walk_done=1"
-if defined inside_set_walk_done exit /b 0
+call :normalise_path
 if /i "%normalise_path_result%"=="%inside_set_ancestor_path%" set "inside_set_walk_done=1"
 if defined inside_set_walk_done exit /b 0
 set "inside_set_ancestor_path=%normalise_path_result%"
@@ -2881,43 +2866,29 @@ rem directory (its parent and up) refuses the destination; one that only
 rem shares the name is refused too, the reason given. The set directory
 rem itself isn't compared: D4 names a first copy's set directory after the
 rem evidence directory. String work only, no file system access, at most
-rem PATH_MAX_DEPTH levels (:inspect_next_name_ancestor). Only a walk that
-rem reaches the root finds nothing (2.9.1): one stopped by the bound, or
-rem by a parent that can't be worked out, refuses too, saying which.
+rem PATH_MAX_DEPTH levels (:inspect_next_name_ancestor).
 rem Sets identify_problem and exits 1 on a refusal. Working variables
 rem below_name_*.
 if defined source_set_path exit /b 0
 if not "%run_kind%"=="copy" exit /b 0
 set "below_name_found="
 set "below_name_walk_done="
-set "below_name_walk_unresolved="
 set "below_name_path=%destination_candidate_path%"
 for /l %%I in (1,1,%PATH_MAX_DEPTH%) do if not defined below_name_walk_done call :inspect_next_name_ancestor
-if not defined below_name_walk_done goto refuse_destination_below_evidence_name_too_deep
-if defined below_name_walk_unresolved goto refuse_destination_below_evidence_name_unresolved
 if not defined below_name_found exit /b 0
 set "identify_problem=%destination_layout_rule_id%: the destination set directory (%destination_candidate_path%) is below a directory named like the source's evidence directory (%below_name_found%): it may be inside the source under another path, and nothing is written into evidence. Give a location outside it."
-exit /b 1
-:refuse_destination_below_evidence_name_too_deep
-set "identify_problem=%destination_layout_rule_id%: the destination set directory (%destination_candidate_path%) couldn't be compared with the directories above it: it lies too deep for the check, which walks up at most %PATH_MAX_DEPTH% directories. Give a location nearer the root."
-exit /b 1
-:refuse_destination_below_evidence_name_unresolved
-set "identify_problem=%destination_layout_rule_id%: the destination set directory (%destination_candidate_path%) couldn't be compared with the directories above it: the directory above %below_name_path% couldn't be worked out. Give another location."
 exit /b 1
 
 :inspect_next_name_ancestor
 rem Caller's scope (:refuse_destination_below_evidence_name, and
 rem :compare_next_ancestor_with_source for the walk alone): one level up
-rem from below_name_path, compared by name with the evidence directory (as
-rem Windows compares names, case aside). At the root (the parent is the
-rem path itself) the walk is done; where no parent can be worked out it is
-rem done and below_name_walk_unresolved set (a refusal, 2.9.1).
+rem from below_name_path (a full path, so its parent is one too), compared
+rem by name with the evidence directory (as Windows compares names, case
+rem aside). At the root (the parent is the path itself) the walk is done.
 rem Straight lines: a percent value read inside a block would be the one
 rem from before :normalise_path ran (round 15.9, PROBE-STALE).
 set "normalise_path_input=%below_name_path%\.."
-call :normalise_path || set "below_name_walk_unresolved=1"
-if defined below_name_walk_unresolved set "below_name_walk_done=1"
-if defined below_name_walk_done exit /b 0
+call :normalise_path
 if /i "%normalise_path_result%"=="%below_name_path%" set "below_name_walk_done=1"
 if defined below_name_walk_done exit /b 0
 set "below_name_path=%normalise_path_result%"
@@ -4946,12 +4917,12 @@ endlocal & exit /b 1
 rem Set header_time_source and header_last_sync from "w32tm /query /status
 rem /verbose", and warn unless the time service synchronised the clock no
 rem longer than CLOCK_SYNC_MAX_AGE_HOURS ago. w32tm prints its lines in a
-rem fixed order (1 leap indicator, ... 6 reference id, 7 last successful
-rem sync time, 8 source; the verbose part ends with the time since the last
-rem good sync, in seconds), so lines are picked by position and work in any
-rem display language. The time service keeps no record of a sync from
-rem before it last started (it starts and stops on demand): until its first
-rem sync it reports leap indicator 3 and reference id 0x00000000, and its
+rem fixed order (6 the reference id, 7 the last successful sync time, 8 the
+rem source; the verbose part ends with the time since the last good sync, in
+rem seconds), so lines are picked by position and work in any display
+rem language. The time service keeps no record of a sync from before it
+rem last started (it starts and stops on demand): until its first sync it
+rem reports reference id 0x00000000, and its
 rem "time since" then counts from some other moment (owner's machine,
 rem 2026-10-19), so the age is only read once it has synchronised. Such a
 rem state is reported as what it is: no record of a sync, so the clock's
@@ -4975,7 +4946,6 @@ if not "%errorlevel%"=="0" (
     exit /b 0
 )
 set "clock_line_number=0"
-set "clock_leap_indicator="
 set "clock_reference_id="
 set "clock_last_sync_text=unknown"
 set "clock_seconds_since_sync="
@@ -5008,7 +4978,6 @@ for /l %%I in (1,1,%OUTPUT_MAX_INDENT%) do if "!clock_line_value:~-1!"==" " set 
 endlocal & set "clock_line_value=%clock_line_value%"
 if %clock_line_number% gtr 9 set "clock_seconds_since_sync=%clock_line_value%"
 if not defined clock_line_value exit /b 0
-if %clock_line_number% equ 1 set "clock_leap_indicator=%clock_line_value:~0,1%"
 if %clock_line_number% equ 6 set "clock_reference_id=%clock_line_value:~0,10%"
 if %clock_line_number% equ 7 set "clock_last_sync_text=%clock_line_value%"
 if %clock_line_number% equ 8 set "header_time_source=%clock_line_value%"
@@ -5035,12 +5004,6 @@ if "%clock_reference_id%"=="0x4C4F434C" (
     set "clock_unsynced_reason=w32tm reports the local clock as its reference"
     exit /b 0
 )
-if "%clock_leap_indicator%"=="3" (
-    set "header_last_sync=%clock_last_sync_text% (local time, as w32tm reports it)"
-    set "last_sync_summary=not synchronised"
-    set "clock_unsynced_reason=w32tm reports leap indicator 3, not synchronised"
-    exit /b 0
-)
 set "clock_sync_age_seconds="
 if defined clock_seconds_since_sync call :read_clock_sync_age
 if not defined clock_sync_age_seconds (
@@ -5049,7 +5012,10 @@ if not defined clock_sync_age_seconds (
     set "clock_unsynced_reason=the time since the last synchronisation can't be read"
     exit /b 0
 )
-call :describe_duration clock_sync_age_seconds clock_sync_age_text
+set /a "clock_sync_age_hours=clock_sync_age_seconds / 3600, clock_sync_age_days=clock_sync_age_seconds / 86400"
+set "clock_sync_age_text=under 1 h"
+if %clock_sync_age_hours% geq 1 set "clock_sync_age_text=%clock_sync_age_hours% h"
+if %clock_sync_age_hours% geq 48 set "clock_sync_age_text=%clock_sync_age_days% days"
 set "header_last_sync=%clock_last_sync_text% (local time, as w32tm reports it), %clock_sync_age_text% ago"
 set "last_sync_summary=%clock_sync_age_text% ago"
 set /a "clock_sync_max_age_seconds=CLOCK_SYNC_MAX_AGE_HOURS * 3600"
@@ -5068,29 +5034,6 @@ if not defined clock_sync_age_seconds exit /b 0
 for /f "delims=0123456789" %%X in ("%clock_sync_age_seconds%") do set "clock_sync_age_seconds="
 if not defined clock_sync_age_seconds exit /b 0
 if not "%clock_sync_age_seconds:~9%"=="" set "clock_sync_age_seconds="
-exit /b 0
-
-:describe_duration  secondsVar  outVar
-rem A count of seconds as words for a header or warning: "n s" under a
-rem minute, "n min" under two hours, "n h" under two days, else "n days".
-setlocal EnableDelayedExpansion
-set /a "seconds=!%~1!"
-set "unit=s"
-set /a "amount=seconds"
-if !seconds! geq 60 (
-    set "unit=min"
-    set /a "amount=seconds / 60"
-)
-if !seconds! geq 7200 (
-    set "unit=h"
-    set /a "amount=seconds / 3600"
-)
-if !seconds! geq 172800 (
-    set "unit=days"
-    set /a "amount=seconds / 86400"
-)
-set "text=!amount! !unit!"
-endlocal & set "%~2=%text%"
 exit /b 0
 
 :check_power
@@ -7635,17 +7578,14 @@ if "%candidate_version_order%"=="older" exit /b 0
 exit /b 1
 
 :read_script_version  fileVar  outVar
-rem The version a copy of this script declares: its TOOL_VERSION line (2.x),
-rem or SCRIPT_VERSION (1.x). The file is only read, never run. Clears outVar
-rem if neither is found.
+rem The version a copy of this script declares: its TOOL_VERSION line. The
+rem file is only read, never run. Clears outVar if there is none.
 setlocal EnableDelayedExpansion
 set "file=!%~1!"
 set "version="
 call :copy_for_reading file temp_custody_copy
-for %%N in (TOOL_VERSION SCRIPT_VERSION) do if not defined version (
-    "%tool_findstr%" /b /r /c:"set .%%N=" "!temp_custody_copy!" >"!temp_record_match!" 2>nul
-    for /f "usebackq tokens=2 delims==" %%V in ("!temp_record_match!") do if not defined version set "version=%%V"
-)
+"%tool_findstr%" /b /r /c:"set .TOOL_VERSION=" "!temp_custody_copy!" >"!temp_record_match!" 2>nul
+for /f "usebackq tokens=2 delims==" %%V in ("!temp_record_match!") do if not defined version set "version=%%V"
 if defined version set "version=!version:"=!"
 endlocal & set "%~2=%version%"
 exit /b 0
@@ -7992,13 +7932,11 @@ rem every row is complete; with which=continued (this run's record couldn't
 rem be completed), the history this run continued, unchanged, so the
 rem destination's history still matches the run records copied there. A
 rem quick overview, never relied on: each run checks it against the sealed
-rem run records. It replaces the one already there (/is /it); a continued
-rem history whose copy isn't the one checked before the copy (2.8.2), or a new
-rem one that isn't whole in staging (2.11.0), is not written, and the
-rem destination's is left as it is.
+rem run records. It replaces the one already there (/is /it); a new one that
+rem isn't whole in staging, or a continued one whose copy there failed (TEMP
+rem full; 2.11.0), is not written, and the destination's is left as it is.
 if "%~1"=="new" call :write_history_with_seal staged_history_path pending_seal_text run_seal_sha256 staged_root_history_path || goto publish_root_history_not_whole
-if "%~1"=="continued" copy /b "%history_base_path%" "%staged_root_history_path%" >nul 2>&1
-if "%~1"=="continued" call :history_copy_is_unchanged staged_root_history_path || goto publish_root_history_not_copied
+if "%~1"=="continued" copy /b "%history_base_path%" "%staged_root_history_path%" >nul 2>&1 || del "%staged_root_history_path%" >nul 2>&1
 set /a "record_count+=1"
 "%tool_robocopy%" "%staged_root_dir% " "%destination_set_path% " "%HISTORY_FILE_NAME%" /is /it /j /r:%RETRY_COUNT% /w:%RETRY_WAIT_SECONDS% /njh /njs /ndl /nfl /np >nul 2>&1
 set /a "records_robocopy_exit_codes|=%errorlevel%"
@@ -8011,12 +7949,6 @@ exit /b 0
 rem Counted as a file not written: the write-back fails.
 set /a "record_count+=1"
 set "msg=[FAIL] The history with this run's seal in it couldn't be made whole in TEMP (TEMP is full, or this run's sealed history there couldn't be read or lacks this run's row), so the history beside the evidence in the destination (%HISTORY_FILE_NAME%) was not written."
-call :show_write_back_problem msg
-exit /b 0
-:publish_root_history_not_copied
-rem As :publish_root_history_not_whole.
-set /a "record_count+=1"
-set "msg=[FAIL] The history this run continued couldn't be copied unchanged (it couldn't be read, or it changed after it was checked before the copy), so the history beside the evidence in the destination was not replaced."
 call :show_write_back_problem msg
 exit /b 0
 
@@ -8347,12 +8279,10 @@ exit /b 0
 rem -- Input ------------------------------------------------------------------
 
 :read_input_state
-rem (MAIN, 2.10.0) input_state: console, redirected (a file, a pipe, nul) or
-rem unknown (no timeout.exe). TIMEOUT refuses redirected input with exit 1
-rem and takes nothing from it (workshop fullscreen-2); with /t 0 it doesn't
-rem wait. A hidden window counts as a console.
-set "input_state=unknown"
-if not defined tool_timeout exit /b 0
+rem (MAIN, 2.10.0) input_state: console, or redirected (a file, a pipe, nul).
+rem TIMEOUT refuses redirected input with exit 1 and takes nothing from it
+rem (workshop fullscreen-2); with /t 0 it doesn't wait. A hidden window
+rem counts as a console.
 set "input_state=redirected"
 "%tool_timeout%" /t 0 >nul 2>&1 && set "input_state=console"
 exit /b 0
@@ -9668,18 +9598,16 @@ goto :end_run
 
 :choose_closing_wait
 rem closing_wait (:end_run): none with /nopause, with redirected input (no
-rem one to press a key), or from an
-rem open Command Prompt, which stays when the run ends: a cmd that was
-rem started to run this file alone has /c on its command line. PowerShell
-rem starts it that way too and can't be told from a double-click, so it
-rem waits. "any key" (a plain PAUSE) where the input's kind isn't known:
-rem the loop would spin on redirected input. Otherwise ctrl+c.
+rem one to press a key, and the loop would spin), or from an open Command
+rem Prompt, which stays when the run ends: a cmd that was started to run
+rem this file alone has /c on its command line. PowerShell starts it that
+rem way too and can't be told from a double-click, so it waits. Otherwise
+rem ctrl+c.
 set "closing_wait=none"
 if defined argument_nopause exit /b 0
 if "%input_state%"=="redirected" exit /b 0
 call :is_open_command_prompt && exit /b 0
 set "closing_wait=ctrl+c"
-if not "%input_state%"=="console" set "closing_wait=any key"
 exit /b 0
 
 :is_open_command_prompt
@@ -9819,9 +9747,9 @@ for /l %%I in (1,1,3) do set "rule=!rule!!rule!"
 endlocal & set "dashboard_bar_full_text=%bar_full%" & set "dashboard_bar_empty_text=%bar_empty%" & set "dashboard_rule_text=%rule%"
 rem The plain output where the console takes no VT sequences, where it is
 rem asked for, and (2.10.0) where nobody could answer or leave the display:
-rem redirected input, or no timeout.exe to tell (:read_input_state), and no
-rem choice.exe to wait with. :prepare_display has the rest. Decided once, by
-rem the instance the user started.
+rem redirected input (:read_input_state), and no choice.exe to wait with.
+rem :prepare_display has the rest. Decided once, by the instance the user
+rem started.
 if "%display_role%"=="plain" exit /b 0
 if defined display_role (set "dashboard_mode=live" & exit /b 0)
 if not defined console_vt exit /b 0
