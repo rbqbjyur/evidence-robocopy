@@ -61,6 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   couldn't be matched with the history; the Hash row when nothing was
   compared; the script copy being replaced; a record not confirmed in the
   destination. The verdicts are the same.
+- Three more failures have one message each in place of one for each cause: a
+  probe file that was made and can't be found, a hash record short of rows,
+  and custody files not all confirmed in the destination. When a set couldn't
+  be moved, `/relocate` says where it still is, no longer that nothing was
+  changed. The verdicts are the same.
 - The time since the clock's last synchronisation is given in hours, from two
   days on in days, and as "under 1 h" below one hour. Until now also in
   seconds and minutes.
