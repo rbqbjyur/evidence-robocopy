@@ -540,10 +540,10 @@ set "RECORD_CELL_MAX_WORDS=64"
 rem The live display's Source and Destination columns side by side (owner,
 rem 2026-10-20), source left, destination right, the same field on the
 rem same row, when the window is at least this many columns wide
-rem (:dashboard_build_header_sections); narrower, one below the other as
-rem the log always has them (the log keeps one column, for grepping; since
-rem 2.8.0 the header is in the log alone where the display runs). Each
-rem side's labels are HEADER_PAIR_LABEL_WIDTH wide.
+rem (:dashboard_build_header_sections); narrower, the display leaves them
+rem out (2.11.0). The log keeps one column, for grepping (since 2.8.0 the
+rem header is in the log alone where the display runs). Each side's labels
+rem are HEADER_PAIR_LABEL_WIDTH wide.
 set "HEADER_SIDE_BY_SIDE_MIN_COLUMNS=100"
 set "HEADER_PAIR_LABEL_WIDTH=9"
 rem The History row (2.8.0; owner, 2026-10-24): the runs of the history
@@ -1231,12 +1231,12 @@ echo   art. Under %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS% i
 echo   larger window. The display stands in for the console output: the
 echo   header and the summary go to the log; at the end it shows the result,
 echo   the seal's SHA-256 and the log's location until q or Ctrl+C is
-echo   pressed. The console then shows what it showed before the run. From
-echo   %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% columns the display's Source and Destination columns sit side by
-echo   side. The plain output (the header, robocopy's lines, a line per
-echo   hashed file, the summary) takes the display's place with
-echo   EVIDENCE_ROBOCOPY_PLAIN=1 set, and when the input or the output is
-echo   redirected.
+echo   pressed. The console then shows what it showed before the run. The
+echo   Source and Destination columns need a window of %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% columns; a
+echo   forensic run's log always has them. The plain output (the header,
+echo   robocopy's lines, a line per hashed file, the summary) takes the
+echo   display's place with EVIDENCE_ROBOCOPY_PLAIN=1 set, and when the
+echo   input or the output is redirected.
 echo Ctrl+C, then Y at cmd's question, stops a run; what is known of it is then
 echo   shown as STOPPED (not with redirected input, or while /update works).
 echo   During a copy cmd asks only once robocopy has ended, which can take
@@ -4369,20 +4369,11 @@ if %warning_count% equ 0 (
 set "msg=  Findings made after the copy (such as links not copied) are in the summary." & call :show_and_log msg
 exit /b 0
 
-:write_header_section_title  title  target
-rem Open the header's Source or Destination section: as every section, or,
-rem for the live display (target "file"), its title alone.
-setlocal
-set "heading=%~1"
-if "%~2"=="file" (call :emit_line heading file) else call :write_section_heading heading %~2
-endlocal & exit /b 0
-
 :write_header_sets
 rem Forensic run: the source and destination sections, set by set, one
 rem below the other (the log always, and the plain output; with the live
 rem display on they reach the log alone, and the display draws its own
-rem columns, side by side from HEADER_SIDE_BY_SIDE_MIN_COLUMNS:
-rem :dashboard_build_header_sections), then the run history.
+rem columns: :dashboard_build_header_sections), then the run history.
 set "header_source_set=none: raw evidence (a first copy)"
 if defined source_set_path set "header_source_set=%source_set_with_backslash%"
 set "header_source_evidence=%source_with_backslash%"
@@ -4391,38 +4382,28 @@ rem move read it there); the Destination section has its new location.
 if "%run_kind%"=="relocate" set "header_source_set=%relocate_from_with_backslash% (before this run's move)"
 if "%run_kind%"=="relocate" set "header_source_evidence=%relocate_from_with_backslash%%evidence_directory_name%\ (before this run's move)"
 set "header_records=%destination_run_dir%\"
-call :write_header_set_fields both
-exit /b 0
-
-:write_header_set_fields  target
-rem The Source and Destination sections as fields, one below the other,
-rem then the runs of the history, to the console, the log or both; or to the
-rem display's file, whose Destination section has the log's two paths too
-rem (elsewhere they are in the header's opening fields).
-call :write_header_section_title "Source" %~1
-call :log_field "Set directory" header_source_set %~1
-call :log_field "Evidence directory" header_source_evidence %~1
-call :log_field "Chosen" source_set_rule %~1
-call :log_field "Volume" header_source_volume %~1
-call :log_housekeeping source "Skipped at root" %~1
-call :log_field "Reference record" header_reference_record %~1
-call :log_field "History" header_history %~1
-call :log_field "Previous run" header_previous_run %~1
-if defined header_previous_run_seal call :log_field_continued header_previous_run_seal %~1
-call :write_header_section_title "Destination" %~1
-call :log_field "Set directory" destination_set_with_backslash %~1
-call :log_field "Evidence directory" destination_with_backslash %~1
-call :log_field "Chosen" destination_set_rule %~1
-call :log_field "Was" destination_state_text %~1
-call :log_field "Volume" header_destination_volume %~1
-call :log_field "Run record" header_records %~1
-if "%~1"=="file" call :log_field "Log" log_destination_text file
-if "%~1"=="file" call :log_field "Log during run" log_staged_path file
-if not "%~1"=="file" (
-    set "heading=Run history"
-    call :write_section_heading heading %~1
-)
-call :write_run_history_rows %~1
+set "heading=Source"
+call :write_section_heading heading both
+call :log_field "Set directory" header_source_set
+call :log_field "Evidence directory" header_source_evidence
+call :log_field "Chosen" source_set_rule
+call :log_field "Volume" header_source_volume
+call :log_housekeeping source "Skipped at root"
+call :log_field "Reference record" header_reference_record
+call :log_field "History" header_history
+call :log_field "Previous run" header_previous_run
+if defined header_previous_run_seal call :log_field_continued header_previous_run_seal
+set "heading=Destination"
+call :write_section_heading heading both
+call :log_field "Set directory" destination_set_with_backslash
+call :log_field "Evidence directory" destination_with_backslash
+call :log_field "Chosen" destination_set_rule
+call :log_field "Was" destination_state_text
+call :log_field "Volume" header_destination_volume
+call :log_field "Run record" header_records
+set "heading=Run history"
+call :write_section_heading heading both
+call :write_run_history_rows
 exit /b 0
 
 :describe_housekeeping_for_pair  side  outVar
@@ -4489,9 +4470,9 @@ set "run_history_%run_history_count%_text=%item_run%"
 set "run_history_%run_history_count%_failed=%item_failed%"
 exit /b 0
 
-:write_run_history_rows  target
+:write_run_history_rows
 rem The History row (2.8.0; owner, 2026-10-24) as the log and the plain
-rem output have it, and the display when its sections are one column:
+rem output have it (the display: :dashboard_emit_run_history_line):
 rem one run per line, the runs of the history this run continues oldest
 rem first (:build_run_history_items), then this run as "current"; the
 rem field layout, each later line's run under the first and a "v" under
@@ -4500,11 +4481,8 @@ rem a line "....." first standing for the ones left out. On a console a
 rem run whose Result isn't PASS is red, and "current" once this run has
 rem failed (run_history_current_failed, set for the display's last
 rem frame); the log never carries colour, so a line's log copy and
-rem console copy are written apart (:emit_line writes one text). target:
-rem console, log, both, or file (the display's static lines, coloured as
-rem the console's).
+rem console copy are written apart (:emit_line writes one text).
 setlocal EnableDelayedExpansion
-set "rows_target=%~1"
 set "rows_first=1"
 set "rows_lead_text="
 if !run_history_count! gtr %HISTORY_RUNS_MAX% set /a "rows_first=run_history_count - HISTORY_RUNS_MAX + 1"
@@ -4538,13 +4516,8 @@ if !rows_line_number! gtr 1 set "rows_label=!BLANKS:~0,22!v "
 set "rows_plain=!rows_label!!rows_item_text!"
 set "rows_shown=!rows_plain!"
 if defined rows_item_failed if defined console_colour set "rows_shown=!rows_label!!coloured_run_failed_start!!rows_item_text!!colour_end!"
-if "!rows_target!"=="log" call :emit_line rows_plain log
-if "!rows_target!"=="console" call :emit_line rows_shown console
-if "!rows_target!"=="file" call :emit_line rows_shown file
-if "!rows_target!"=="both" (
-    call :emit_line rows_plain log
-    call :emit_line rows_shown console
-)
+call :emit_line rows_plain log
+call :emit_line rows_shown console
 exit /b 0
 
 :wrap_field_into_column  label  valueVar  outPrefix
@@ -4596,23 +4569,20 @@ for /l %%S in (1,1,200) do if defined wrap_text (
 )
 exit /b 0
 
-:write_header_plain_directories  [target]
-rem Non-forensic run: the two directories robocopy copies between. target:
-rem console, log or both (the default); the display's columns take them
-rem as a file (:dashboard_emit_fields).
-setlocal
-set "plain_directories_target=%~1"
-if not defined plain_directories_target set "plain_directories_target=both"
-call :write_header_section_title "Source" %plain_directories_target%
-call :log_field "Contents of" source_with_backslash %plain_directories_target%
-call :log_field "Volume" header_source_volume %plain_directories_target%
-call :log_housekeeping source "Skipped at root" %plain_directories_target%
-call :write_header_section_title "Destination" %plain_directories_target%
-call :log_field "Copied into" destination_with_backslash %plain_directories_target%
-call :log_field "Was" destination_state_text %plain_directories_target%
-call :log_field "Volume" header_destination_volume %plain_directories_target%
-call :log_housekeeping destination "Left alone at root" %plain_directories_target%
-endlocal & exit /b 0
+:write_header_plain_directories
+rem Non-forensic run: the two directories robocopy copies between.
+set "heading=Source"
+call :write_section_heading heading both
+call :log_field "Contents of" source_with_backslash
+call :log_field "Volume" header_source_volume
+call :log_housekeeping source "Skipped at root"
+set "heading=Destination"
+call :write_section_heading heading both
+call :log_field "Copied into" destination_with_backslash
+call :log_field "Was" destination_state_text
+call :log_field "Volume" header_destination_volume
+call :log_housekeeping destination "Left alone at root"
+exit /b 0
 
 :check_environment
 rem Run every check an analyst should know about before relying on the copy,
@@ -4835,17 +4805,14 @@ setlocal EnableDelayedExpansion
 >>"!housekeeping_list_file!" echo(%~1:"!%~2!"
 endlocal & exit /b 0
 
-:log_housekeeping  side  label  [target]
+:log_housekeeping  side  label
 rem Log "label : ..." for the housekeeping items skipped at the side's drive
 rem root, one per line, or why there are none (side: source or
-rem destination, the directories robocopy copies between). target: console,
-rem log or both (the default).
+rem destination, the directories robocopy copies between).
 setlocal
-set "housekeeping_target=%~3"
-if not defined housekeeping_target set "housekeeping_target=both"
 set "text=n/a (not a drive root)"
 call :is_drive_root %~1_with_backslash || (
-    call :log_field "%~2" text %housekeeping_target%
+    call :log_field "%~2" text
     endlocal & exit /b 0
 )
 if "%~1"=="source" (set "list_file=%temp_housekeeping_source%") else set "list_file=%temp_housekeeping_destination%"
@@ -4853,19 +4820,19 @@ set "item_count=0"
 if exist "%list_file%" for /f "usebackq tokens=1* delims=:" %%A in ("%list_file%") do set /a "item_count+=1"
 set "text=none present"
 if %item_count% gtr 0 set "text=%item_count% item(s), excluded by exact path:"
-call :log_field "%~2" text %housekeeping_target%
+call :log_field "%~2" text
 if %item_count% equ 0 (endlocal & exit /b 0)
 for /f "usebackq tokens=1* delims=:" %%A in ("%list_file%") do (
     set "item_name=%%~B"
     if "%%A"=="D" (set "item_kind=directory") else set "item_kind=file"
-    call :log_housekeeping_line item_name item_kind %housekeeping_target%
+    call :log_housekeeping_line item_name item_kind
 )
 endlocal & exit /b 0
 
-:log_housekeeping_line  nameVar  kindVar  target
+:log_housekeeping_line  nameVar  kindVar
 setlocal EnableDelayedExpansion
 set "msg=                        !%~1! (!%~2!)"
-call :emit_free_text msg %~3
+call :emit_free_text msg both
 endlocal & exit /b 0
 
 :add_warning  msgVar
@@ -8896,17 +8863,15 @@ if not defined field_target set "field_target=both"
 call :emit_wrapped field_line 24 field_continuation !field_target! field_long_word_start
 endlocal & exit /b 0
 
-:log_field_continued  valueVar  [target]
+:log_field_continued  valueVar
 rem Show and log a further line of a field, starting at the value column
 rem (25); a long one continues from column 26, a word that can't fit there
-rem from column 5. target: console, log or both (the default).
+rem from column 5.
 setlocal EnableDelayedExpansion
 set "field_line=!BLANKS:~0,24!!%~1!"
 set "field_continuation=!BLANKS:~0,25!"
 set "field_long_word_start=!BLANKS:~0,4!"
-set "field_target=%~2"
-if not defined field_target set "field_target=both"
-call :emit_wrapped field_line 24 field_continuation !field_target! field_long_word_start
+call :emit_wrapped field_line 24 field_continuation both field_long_word_start
 endlocal & exit /b 0
 
 :write_section_heading  titleVar  target
@@ -10538,26 +10503,21 @@ exit /b 0
 
 :dashboard_build_header_sections
 rem Caller's scope (:dashboard_build_static): the header's Source and
-rem Destination sections for the width: side by side from
-rem HEADER_SIDE_BY_SIDE_MIN_COLUMNS (the header's pairs,
-rem :dashboard_emit_pairs), else one below the other (the header's fields,
-rem wrapped within the window, :dashboard_emit_fields). The lines are
-rem written plain into temp_dashboard_header_sections_raw through
+rem Destination sections for the width, side by side
+rem (:dashboard_emit_pairs); no lines under HEADER_SIDE_BY_SIDE_MIN_COLUMNS.
+rem The lines go plain into temp_dashboard_header_sections_raw through
 rem :emit_line's file target, then taken over into
 rem temp_dashboard_header_sections erased-and-written and cut to the width
 rem (:dashboard_keep_static_line), read with delayed expansion off
 rem whatever the caller's state (a redraw from :dashboard_tick has it on),
 rem so "!" in a path survives.
-type nul >"%temp_dashboard_header_sections_raw%"
-set "emit_line_file_path=%temp_dashboard_header_sections_raw%"
-if %dashboard_build_columns% geq %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% (
-    call :dashboard_emit_pairs
-) else (
-    call :dashboard_emit_fields
-)
-set "emit_line_file_path="
 set "dashboard_static_file=%temp_dashboard_header_sections%"
 type nul >"%dashboard_static_file%"
+if %dashboard_build_columns% lss %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% exit /b 0
+type nul >"%temp_dashboard_header_sections_raw%"
+set "emit_line_file_path=%temp_dashboard_header_sections_raw%"
+call :dashboard_emit_pairs
+set "emit_line_file_path="
 setlocal DisableDelayedExpansion
 set "dashboard_static_lines=0"
 for /f "usebackq delims=" %%L in ("%temp_dashboard_header_sections_raw%") do (
@@ -10723,18 +10683,6 @@ for /l %%R in (1,1,!pair_rows!) do (
     call :emit_line pair_row file
 )
 endlocal & exit /b 0
-
-:dashboard_emit_fields
-rem (:dashboard_build_header_sections) The sections one below the other,
-rem the header's fields (:write_header_set_fields), wrapped within the
-rem window: the width rule is OUTPUT_WIDTH, set for these lines alone to
-rem the window's width when that is narrower (the scope ends with this
-rem helper; the lines are in the raw file).
-setlocal
-if %dashboard_build_columns% leq %OUTPUT_WIDTH% set /a "OUTPUT_WIDTH=dashboard_build_columns - 1"
-if "%run_mode%"=="forensic" (call :write_header_set_fields file) else call :write_header_plain_directories file
-endlocal
-exit /b 0
 
 :update_check_main
 rem The update check's own instance (2.8.0; MAIN: entered when
@@ -11351,7 +11299,10 @@ if %dashboard_copy_waits% gtr %DASHBOARD_HELPER_WAIT_SECONDS% goto dashboard_cop
 goto dashboard_copy_end_wait
 :dashboard_copy_end_done
 rem The marker stays: the line at :hand_over_to_display waits for a helper
-rem that has started and left none.
+rem that has started and left none. The helper may have built the static
+rem parts for another width (a window resized during the copy): they are
+rem built again at the next redraw.
+set "dashboard_static_columns="
 exit /b 0
 
 :dashboard_helper_main

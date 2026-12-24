@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the copy, with no result and no run record (exit code 255). The script now
   carries on, and a file with such a path fails the run, with its record. In
   every version since 2.5.0.
+- A window resized during the copy and back again could leave the live
+  display's environment and its Source and Destination sections laid out for
+  the other width. Only the display was affected. In every version since
+  2.6.0.
 
 ### Changed
 - The refusal for too little free space, and the one for a file too big for
@@ -82,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taken as redirected there, so the run ends without waiting.
 - The version of a script copy made by 1.x is no longer read; it is shown as
   unknown.
+- The live display's Source and Destination sections, with the History row,
+  one below the other in a window under 100 columns wide. Such a window now
+  shows the environment and the progress without them. A forensic run's log
+  has them all; a `/nonforensic` run, which keeps no log, shows them in a
+  wider window or in the plain output.
 
 ## 2.10.0 - 2026-12-23
 

@@ -174,7 +174,8 @@ times and the prompts twice, and waits are shortened.
   per file), the file being copied (with robocopy's percentage within each
   large file) or hashed, and the last failures and warnings (side by side
   from 160 columns; the headings say how many more are in the log). With
-  rows to spare, the Source and Destination sections come above it with the
+  rows to spare, the Source and Destination sections come above it (in a
+  window of 100 columns or more; a forensic run's log always has them) with the
   History row (the set's earlier runs, oldest first, then `current`; a run
   that didn't pass in red), and then the environment in cells across the
   screen, and at the top the banner's art, in rows the lists aren't
