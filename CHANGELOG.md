@@ -115,6 +115,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory when its parent holds them too. Until now that was refused, as was
   any pair where each held some custody file, a script copy included ("Both
   this directory and the directory above it hold custody files").
+- The live display starts with one page: a box for the source, a box for the
+  destination, and the warnings below them as they are found. Until now each
+  question had a frame of its own, and the warnings came with the copy. New
+  with it:
+  - This computer and the source are checked before the destination is asked
+    for, so that question comes some seconds later. The destination's
+    warnings, the update check's, the time zone's and "No history or reference
+    record" still come after it.
+  - A question waits while the window is smaller than 80 x 24, with a line
+    saying so. A run whose options answer every question doesn't wait.
+  - With `/nonforensic`, a source and a destination that overlap are asked for
+    again as before, and the source is checked again.
+  - The questions, what an answer means, the options and the plain output are
+    the same.
 - The warnings come in another order in the log and the summary: this
   computer's and the source's first, then the update check's, the time's and
   the destination's.

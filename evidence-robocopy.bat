@@ -725,11 +725,19 @@ rem                                  go when the stage has its result
 set "DASHBOARD_STAGE_copy_DETAILS=dashboard_copy_detail dashboard_copy_error_text"
 set "DASHBOARD_STAGE_hash_DETAILS=dashboard_hash_detail"
 
-rem The display's frames outside the progress (2.10.0; :draw_display_frame):
-rem   DISPLAY_ROWS_BELOW_QUESTION  rows kept under a question's lines: the
-rem                                "> " (a long path runs on over the next
-rem                                rows), an empty one, the tip
-set "DISPLAY_ROWS_BELOW_QUESTION=5"
+rem The display outside the progress: the start page (2.11.0;
+rem :draw_start_page), a stopped run's frame (:draw_display_frame), the last
+rem frame:
+rem   START_PAGE_BOX_ROWS          rows inside a box, for the path typed in it
+rem   START_PAGE_SECOND_BOX_ROWS   rows the destination's box takes: its
+rem                                title, its two lines, the rows inside, the
+rem                                line under it, an empty one. /check has
+rem                                none
+rem   START_PAGE_FIXED_ROWS        rows of the page bar those below the boxes:
+rem                                the project, the notice, both boxes, the tip
+set "START_PAGE_BOX_ROWS=2"
+set /a "START_PAGE_SECOND_BOX_ROWS=START_PAGE_BOX_ROWS + 5"
+set /a "START_PAGE_FIXED_ROWS=3 + 2 * START_PAGE_SECOND_BOX_ROWS"
 rem   DISPLAY_ONE_LINE_WIDTH       wider than any text: the last frame's
 rem                                lines, each kept on one row and cut
 set "DISPLAY_ONE_LINE_WIDTH=8000"
@@ -880,6 +888,7 @@ rem read the set where it is; a relocation moves it after them, in place of
 rem the copy (:relocate_set), and the verification reads the moved set.
 call :use_log_mode
 call :ask_source_set || goto :abort
+if defined display_open call :check_computer_and_source_early
 if "%run_kind%"=="copy" call :ask_destination_set || goto :abort
 if "%run_kind%"=="check" call :confirm_check_in_place || goto :abort
 if "%run_kind%"=="relocate" if not defined relocation_chosen_at_destination call :ask_relocation_target || goto :abort
@@ -888,7 +897,7 @@ call :init_run || goto :abort
 call :hash_this_script
 call :read_history || goto :abort
 if not "%run_kind%"=="copy" call :require_reference_record || goto :abort
-call :show_check "Checking the clock, the volumes and this computer ..."
+call :show_check "Checking the latest release, the time and the volumes ..."
 call :check_environment
 call :show_check "Checking the script and the earlier run records ..."
 call :check_script_against_previous_run
@@ -978,7 +987,7 @@ rem on screen only.
 call :confirm_nonforensic || goto :abort
 call :ask_plain_paths || goto :abort
 call :ask_verification || goto :abort
-call :show_check "Checking the clock, the volumes and this computer ..."
+call :show_check "Checking the latest release, the time and the volumes ..."
 call :init_plain_run || goto :abort
 call :hash_this_script
 call :check_environment
@@ -1321,6 +1330,8 @@ set "staged_relocation_path="
 set "seal_incomplete="
 set "original_code_page="
 set "question_asked="
+set "question_box="
+set "computer_and_source_checked="
 set "question_refusal="
 set "input_state="
 set "start_utc_iso="
@@ -2438,6 +2449,7 @@ set "question_line_count=1"
 call :ask_directory destination_given "destination directory" 1 0 || exit /b 1
 set "abort_reason=The destination given on the command line was refused (see above)."
 call :identify_destination_set || goto ask_destination_set_refused
+set "start_page_result_destination=%destination_set_rule%"
 set "overlap_first_with_backslash=%source_with_backslash%"
 if defined source_set_with_backslash set "overlap_first_with_backslash=%source_set_with_backslash%"
 set "overlap_second_with_backslash=%destination_set_with_backslash%"
@@ -2513,6 +2525,7 @@ if "%offer_source_serial%"=="n/a" exit /b 0
 if "%offer_source_serial%"=="unknown" exit /b 0
 if /i not "%offer_source_serial%"=="%offer_destination_serial%" exit /b 0
 set "question_text=Copy the set there, or move it?"
+set "question_box="
 set "question_default=copy"
 set "question_line_1=  The destination is on the source set's volume (%offer_source_label_and_filesystem%; serial %offer_source_serial%)."
 set "question_line_2=  copy: the set is copied there"
@@ -3093,13 +3106,16 @@ exit /b 0
 rem /nonforensic: ask for the source and destination directories; the source's
 rem contents are copied into the destination. No default source. A refusal
 rem goes back to a question, never to a path given on the command line,
-rem which would be the same again: that stops the run.
+rem which would be the same again: that stops the run. Where the source is
+rem asked again, what was warned of for the last one goes.
 set "plain_paths_rejected_answers=0"
 :ask_plain_paths_source
+if defined computer_and_source_checked call :forget_computer_and_source_checks
 set "question_text=Source directory"
 set "question_line_1=  Its contents are copied, not the directory itself. A full path."
 set "question_line_count=1"
 call :ask_directory source "source directory" 1 0 || exit /b 1
+if defined display_open call :check_computer_and_source_early
 :ask_plain_paths_destination
 set "question_text=Destination directory"
 set "question_line_1=  The source's contents are copied into it. An existing directory, as a full path."
@@ -4268,8 +4284,27 @@ rem and collect the results as one list of warnings (:add_warning). The list
 rem is a section of the log header and is repeated in the summary. In two
 rem halves (2.11.0): the first needs only this computer and the source, the
 rem second the run's start time, its history and the destination too.
-call :check_computer_and_source
+if not defined computer_and_source_checked call :check_computer_and_source
 call :check_run_and_destination
+exit /b 0
+
+:check_computer_and_source_early
+rem In the display, once the source is accepted (MAIN, :ask_plain_paths):
+rem this computer's and the source's warnings are on the page before the
+rem next question. The plain output runs them after the last answer.
+call :show_check "Checking this computer and the source ..."
+call :check_computer_and_source
+set "computer_and_source_checked=1"
+set "start_page_check_text="
+set "start_page_result_source=%source_set_rule%"
+exit /b 0
+
+:forget_computer_and_source_checks
+rem (:ask_plain_paths) The warnings :check_computer_and_source_early found,
+rem with the marks it set for the display's highlights.
+set "computer_and_source_checked="
+del "%temp_warnings%" "%temp_summary_warnings%" "%temp_summary_warnings_wrapped%" >nul 2>&1
+for %%V in (clock_warned power_warned filesystem_warned_source) do set "%%V="
 exit /b 0
 
 :check_computer_and_source
@@ -4546,7 +4581,9 @@ setlocal EnableDelayedExpansion
 >>"!temp_warnings!" echo([WARN] !%~1!
 set "tagged_warning=[WARN] !%~1!"
 call :keep_summary_line tagged_warning warnings
-endlocal & endlocal & exit /b 0
+endlocal & endlocal
+if defined start_page_open call :write_page_warnings
+exit /b 0
 
 :is_same_warning  msgVar
 rem Caller's scope (:add_warning): exit 0 if listed_warning is "[WARN] "
@@ -7988,6 +8025,8 @@ rem   question_line_<n>, question_line_count  the lines below it (what is
 rem                      expected, the numbered choices)
 rem   question_default   what Enter alone takes, or undefined
 rem   question_refusal   why the last answer was refused, or undefined
+rem   question_box       source or destination: the start page's box it is
+rem                      answered in; undefined below the boxes
 rem OUT question_answer, as typed; undefined after Enter alone or at the end
 rem of redirected input. It may hold quotes and any other character: the
 rem callers read it with delayed expansion on (:question_answer_is) or take
@@ -8011,7 +8050,7 @@ set "question_answer="
 if "%input_state%"=="redirected" goto ask_question_in_line
 (type nul >"%temp_typed_answer%") 2>nul || (set "question_default=" & goto ask_question_in_line)
 call :write_question
-"%ComSpec%" /d /v:off /c "for %%a in (1 2 3) do @if %%a==1 (set /p "question_answer=^> ") else if %%a==2 ("%ComSpec%" /d /c exit 0) else (call echo %%time^%%& set question_answer) >"%%temp_typed_answer%%" 2>nul"
+"%ComSpec%" /d /v:off /c "for %%a in (1 2 3) do @if %%a==1 (set /p "question_answer=%%question_prompt%%") else if %%a==2 ("%ComSpec%" /d /c exit 0) else (call echo %%time^%%& set question_answer) >"%%temp_typed_answer%%" 2>nul"
 set "question_returned_at=%time%"
 for /f "usebackq skip=1 delims=" %%L in ("%temp_typed_answer%") do set "%%L"
 if not defined question_answer call :enter_was_pressed || goto ask_question
@@ -8019,7 +8058,7 @@ set "question_refusal="
 exit /b 0
 :ask_question_in_line
 call :write_question
-set /p "question_answer=> "
+set /p "question_answer=%question_prompt%"
 set "question_refusal="
 exit /b 0
 
@@ -8028,8 +8067,9 @@ rem Caller's scope (:ask_question, or the questions /yes-to-all answers):
 rem the question in the plain output: a light rule, the question with its
 rem default, its lines, and the refusal of the last answer just above the
 rem "> ". The empty line before it is left out for the first question,
-rem which follows a notice that ends with one. In the display the same lines
-rem are its frame's (:draw_question).
+rem which follows a notice that ends with one. In the display they are on the
+rem start page (:draw_question).
+set "question_prompt=> "
 set "question_heading=%question_text%"
 if defined question_default set "question_heading=%question_text% (default: %question_default%)"
 if defined display_open goto draw_question
@@ -8094,6 +8134,7 @@ rem /yes-to-all the first choice answers (2.6.0), echoed as a typed answer
 rem would be.
 set "question_default="
 set "question_refusal="
+set "question_box="
 if defined argument_yes_to_all goto ask_choice_yes_to_all
 set "choice_attempts=0"
 :ask_choice_loop
@@ -8132,6 +8173,9 @@ rem to ask again).
 set "directory_attempts=0"
 set "default_source_taken="
 set "directory_argument_name="
+set "question_box=destination"
+if /i "%~1"=="source_given" set "question_box=source"
+if /i "%~1"=="source" set "question_box=source"
 if /i "%~1"=="source_given" set "directory_argument_name=argument_source"
 if /i "%~1"=="source" set "directory_argument_name=argument_source"
 if /i "%~1"=="destination_given" set "directory_argument_name=argument_destination"
@@ -9402,7 +9446,10 @@ set "display_heading=%BRAND_NAME% %TOOL_VERSION% (%TOOL_NAME%): %BRAND_TAGLINE%"
 set "display_tip=Ctrl+C stops the run. A click in this window can pause it until Esc or Enter."
 set "display_leave_text=The run is over. Press q or Ctrl+C to leave."
 set "display_answer_count=0"
-set "display_check_shown="
+set "start_page_open="
+set "start_page_asking="
+set "start_page_answered_box="
+set "start_page_check_text="
 set "display_stopped_frame="
 set "dashboard_lists_rest_text=all in the log"
 if "%run_mode%"=="nonforensic" set "dashboard_title_text=%BRAND_NAME% %TOOL_VERSION% - Progress (console only; no log and no records: /nonforensic)"
@@ -9440,6 +9487,10 @@ set "rule=%RULE_LIGHT%"
 for /l %%I in (1,1,5) do set "bar_full=!bar_full!!bar_full!" & set "bar_empty=!bar_empty!!bar_empty!"
 for /l %%I in (1,1,3) do set "rule=!rule!!rule!"
 endlocal & set "dashboard_bar_full_text=%bar_full%" & set "dashboard_bar_empty_text=%bar_empty%" & set "dashboard_rule_text=%rule%"
+rem The start page's box lines (:write_page_box_edge).
+set "display_box_line=%dashboard_rule_text:-=q%"
+set "display_drawing_on=%escape_character%(0"
+set "display_drawing_off=%escape_character%(B"
 rem The plain output where the console takes no VT sequences, where it is
 rem asked for, and (2.10.0) where nobody could answer or leave the display:
 rem redirected input (:read_input_state), and no choice.exe to wait with.
@@ -9476,6 +9527,7 @@ rem first frame (:dashboard_redraw) once the header's variables are set:
 rem the Script check's result, the run records as checked before the copy,
 rem every other stage waiting, the RESULT pending.
 if not "%dashboard_mode%"=="live" exit /b 0
+set "start_page_open="
 set "dashboard_active=1"
 set "dashboard_static_columns="
 set "dashboard_script_text=%result_script%"
@@ -9692,6 +9744,7 @@ exit /b 0
 rem Stop the progress display where the run stops early (:abort): the run's
 rem last frame is :draw_stopped_run's.
 set "dashboard_active="
+set "start_page_open="
 exit /b 0
 
 :dashboard_tick  [detailVar]
@@ -10655,8 +10708,10 @@ endlocal & exit /b 0
 
 :note_answer  answerVar  [how]
 rem Caller's scope, delayed expansion off; nothing without the display. The
-rem question in hand (question_text) and its answer, for the frames' list of
-rem answers: display_answer_<n>, display_answer_question_<n>,
+rem question in hand (question_text) and its answer, for the start page,
+rem drawn with it at once: display_answer_box_<n> (question_box), with
+rem display_answer_text_<n> and _how_<n> in a box, display_answer_<n> whole
+rem as one line below them; display_answer_question_<n>;
 rem display_answer_count. how says where it came from when nobody typed it.
 rem The answer holds no quotes.
 if not defined display_open exit /b 0
@@ -10669,6 +10724,15 @@ if "%question_text:~-1%"=="?" set "noted_separator="
 set "noted_how="
 if not "%~2"=="" set "noted_how= (%~2)"
 set "display_answer_%display_answer_count%=  %question_text%%noted_separator% %noted_answer%%noted_how%"
+set "display_answer_box_%display_answer_count%=%question_box%"
+set "display_answer_text_%display_answer_count%=%noted_answer%"
+set "display_answer_how_%display_answer_count%=%noted_how%"
+if defined question_box (
+    set "start_page_answered_box=%question_box%"
+    set "start_page_result_%question_box%="
+    set "start_page_check_text=Checking the directory ..."
+)
+call :draw_start_page
 exit /b 0
 
 :note_choice  number  [how]
@@ -10693,46 +10757,272 @@ endlocal & set "display_answer_count=%answers_kept%"
 exit /b 0
 
 :draw_question
-rem Reached with goto from :write_question, in its caller's scope: the
-rem question's frame, drawn whole: the answers so far, then the question's
-rem lines with the refusal of the last answer last, the cursor left on the
-rem row below for the "> ", and the tip under that.
+rem Reached with goto from :write_question, in its caller's scope: the start
+rem page with the question in hand (question_box: the box it is answered in,
+rem undefined for one asked below the boxes), once the window has room for
+rem it. question_prompt takes the cursor to where the answer is typed.
+call :wait_for_start_page_window
 call :forget_answer
-call :start_display_text
-setlocal
-set "OUTPUT_WIDTH=%display_text_width%"
-set "emit_line_file_path=%display_text_path%"
-call :emit_line RULE_LIGHT file
-call :emit_free_text question_heading file
-for /l %%N in (1,1,%question_line_count%) do call :emit_free_text question_line_%%N file
-if defined question_refusal call :emit_free_text question_refusal file
-endlocal
-call :draw_display_frame %DISPLAY_ROWS_BELOW_QUESTION%
-<nul set /p "=%escape_character%7"
-echo(
-echo(
-call :echo_display_line display_tip
-<nul set /p "=%escape_character%8%escape_character%[?25h"
+set "start_page_check_text="
+set "start_page_asking=below"
+if defined question_box set "start_page_asking=%question_box%"
+call :draw_start_page
+set "start_page_asking="
 exit /b 0
 
 :show_check  text
-rem MAIN, between the last answer and the copy; nothing without the display:
-rem the answers, and one line naming the check that runs. The first call
-rem draws the frame and keeps the line's place, the others rewrite the line.
+rem A check that takes a moment, named under the box answered last; nothing
+rem without the display.
 if not defined display_open exit /b 0
-set "display_check_text=%~1"
-if defined display_check_shown goto show_check_line
-set "display_check_shown=1"
-call :start_display_text
->"%display_text_path%" echo %RULE_LIGHT%
-call :draw_display_frame %DISPLAY_ROWS_BELOW_QUESTION%
-<nul set /p "=%escape_character%7"
-:show_check_line
-<nul set /p "=%escape_character%8%escape_character%[J"
-call :echo_display_line display_check_text
-echo(
-call :echo_display_line display_tip
+set "start_page_check_text=%~1"
+call :draw_start_page
 exit /b 0
+
+:wait_for_start_page_window
+rem A question needs the whole page: in a smaller window one line asks for a
+rem larger one, and the window is read again every second until it is large
+rem enough and its size holds (it is being dragged). A run whose options
+rem answer every question never comes here.
+set "start_page_last_size="
+:wait_for_start_page_window_again
+call :start_display_text
+set "start_page_size=%display_window_columns% x %display_window_rows%"
+if not defined display_window_small if not defined start_page_last_size exit /b 0
+if not defined display_window_small if "%start_page_size%"=="%start_page_last_size%" exit /b 0
+if defined display_window_small if not "%start_page_size%"=="%start_page_last_size%" (
+    <nul set /p "=%escape_character%[?25l%escape_character%[H%escape_character%[J"
+    echo The window is %start_page_size%; the questions need %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS%: make it larger.
+)
+set "start_page_last_size=%start_page_size%"
+"%tool_ping%" -n 2 127.0.0.1 >nul
+goto wait_for_start_page_window_again
+
+:draw_start_page
+rem Caller's scope, delayed expansion off: the page from the first question
+rem to the copy (2.11.0; owner, 2026-12-23), written whole over the one
+rem before, each row at its place, so nothing is cleared and nothing moves.
+rem From the top: the art where the window has the rows for it whatever the
+rem page holds (never with /nopause), the project and version, the elevation
+rem notice, the source's and the destination's box (:write_page_box), then a
+rem question asked below them or the answers to such questions, the warnings
+rem found so far (:write_page_warnings), the tip. IN start_page_asking:
+rem source, destination or below, undefined while nothing is asked. OUT
+rem question_prompt, and for :add_warning start_page_open with the rows of
+rem the warnings.
+call :start_display_text
+set "start_page_open="
+if defined display_window_small (
+    <nul set /p "=%escape_character%[?25l%escape_character%[H%escape_character%[J"
+    echo The window is %display_window_columns% x %display_window_rows%; the live display needs %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS% ^(the run goes on^).
+    exit /b 0
+)
+setlocal
+set "page_prompt=%question_prompt%"
+call :lay_out_start_page
+>"%display_directory%\page.tmp" call :write_start_page
+type "%display_directory%\page.tmp"
+endlocal & set "question_prompt=%page_prompt%" & set "page_warnings_row=%page_warnings_row%" & set "page_last_row=%page_last_row%"
+set "start_page_open=1"
+exit /b 0
+
+:lay_out_start_page
+rem Caller's scope (:draw_start_page): page_first_row, page_last_row (the row
+rem above the tip) and the asked question's text, wrapped
+rem (:write_page_question). Where it needs more rows than the page has left,
+rem the notice and the empty rows go (page_spaced); where that isn't enough,
+rem each of its lines is one row, cut to the window, but a long refusal keeps
+rem its two ends, one of which says why.
+set "page_first_row=1"
+set /a "page_rows_without_art=display_window_rows - dashboard_banner_rows"
+if not defined argument_nopause if %page_rows_without_art% geq %DASHBOARD_MIN_WINDOW_ROWS% set /a "page_first_row+=dashboard_banner_rows"
+set /a "page_last_row=display_window_rows - 1"
+set "page_spaced=1"
+if not defined start_page_asking exit /b 0
+set /a "page_rows_left=display_window_rows - page_first_row + 1 - START_PAGE_FIXED_ROWS, page_rows_gained=3"
+if "%run_kind%"=="check" set /a "page_rows_left+=START_PAGE_SECOND_BOX_ROWS, page_rows_gained=2"
+call :write_page_question %display_text_width%
+if %page_question_rows% leq %page_rows_left% exit /b 0
+set "page_spaced="
+set /a "page_rows_left+=page_rows_gained"
+if %page_question_rows% leq %page_rows_left% exit /b 0
+call :write_page_question %DISPLAY_ONE_LINE_WIDTH%
+exit /b 0
+
+:write_page_question  width
+rem Caller's scope (:lay_out_start_page): the asked question's text within
+rem width, in two files: what stands above the place the answer is typed at
+rem (the question; below the boxes its lines too) and what stands under it
+rem (why the last answer was refused; in a box, until then, what is
+rem expected). page_question_rows: the rows it takes from those left below
+rem the boxes, one for the warnings' count with them. A box has a row for
+rem each file already.
+setlocal
+set "OUTPUT_WIDTH=%~1"
+type nul >"%display_directory%\page_above.tmp"
+type nul >"%display_directory%\page_under.tmp"
+set "emit_line_file_path=%display_directory%\page_above.tmp"
+call :emit_free_text question_heading file
+if "%start_page_asking%"=="below" for /l %%N in (1,1,%question_line_count%) do call :emit_free_text question_line_%%N file
+set "emit_line_file_path=%display_directory%\page_under.tmp"
+set "page_under_text=%question_refusal%"
+if not defined question_refusal if not "%start_page_asking%"=="below" set "page_under_text=%question_line_1:~2%"
+if "%~1"=="%DISPLAY_ONE_LINE_WIDTH%" call :shorten_refusal
+if defined page_under_text call :emit_free_text page_under_text file
+endlocal
+set "page_question_rows=2"
+if not "%start_page_asking%"=="below" set "page_question_rows=-1"
+for %%F in (above under) do for /f "usebackq delims=" %%L in ("%display_directory%\page_%%F.tmp") do set /a "page_question_rows+=1"
+exit /b 0
+
+:shorten_refusal
+rem Caller's scope (:write_page_question): page_under_text on a page with no
+rem room for all of it: its two ends, wrapped as usual. The reason stands
+rem before the path in some refusals and after it in others.
+set "OUTPUT_WIDTH=%display_text_width%"
+if not defined page_under_text exit /b 0
+if not "%page_under_text:~360%"=="" set "page_under_text=%page_under_text:~0,120% ... %page_under_text:~-240%"
+exit /b 0
+
+:write_start_page
+rem Caller's scope (:draw_start_page), the output going to page.tmp: every
+rem row of the page (page_row, the last one written).
+<nul set /p "=%escape_character%[?25l"
+set "page_row=0"
+if %page_first_row% gtr 1 for /l %%N in (1,1,%banner_line_count%) do call :write_page_line banner_line_%%N
+if %page_first_row% gtr 1 call :write_page_line
+call :write_page_line display_heading
+if defined page_spaced call :write_page_line display_notice
+call :write_page_box source
+if defined page_spaced call :write_page_line
+if not "%run_kind%"=="check" call :write_page_box destination
+if not "%run_kind%"=="check" if defined page_spaced call :write_page_line
+set "page_row_below_boxes=%page_row%"
+if "%start_page_asking%"=="below" call :write_page_question_below
+if not "%start_page_asking%"=="below" for /l %%N in (1,1,%display_answer_count%) do if not defined display_answer_box_%%N call :write_page_line display_answer_%%N
+rem An empty row before the warnings where something stands above them and
+rem their count has a row left.
+set /a "page_rows_below=page_last_row - page_row"
+if %page_row% gtr %page_row_below_boxes% if %page_rows_below% gtr 1 call :write_page_line
+set /a "page_warnings_row=page_row + 1"
+call :write_page_warnings
+set "page_row=%page_last_row%"
+call :write_page_line display_tip
+exit /b 0
+
+:write_page_question_below
+rem Caller's scope (:write_start_page): the question asked below the boxes,
+rem the row its answer is typed on, and the last answer's refusal.
+call :write_page_text above
+call :write_page_line
+set "page_prompt=%escape_character%[%page_row%;1H%escape_character%[?25h> "
+call :write_page_text under
+exit /b 0
+
+:write_page_box  box
+rem Caller's scope for page_row and page_prompt (:write_start_page): a
+rem directory question as a closed box over the window's width, box being
+rem source or destination: its title, the box with the answer in it, a line
+rem under it. The answer is typed inside the left side; one long enough to
+rem wrap overwrites the sides, whole again at the next draw. The line under
+rem the box is what is expected or why the answer was refused while it is
+rem asked, then the check in hand (under the box answered last) or what the
+rem directory was found to be (start_page_result_<box>).
+setlocal EnableDelayedExpansion
+set "page_box_title=Source directory"
+if "%~1"=="destination" set "page_box_title=Destination directory"
+if "%~1"=="destination" if "%run_kind%"=="relocate" if not defined relocation_chosen_at_destination set "page_box_title=New location of the set"
+set "page_box_answer="
+set "page_box_under="
+for /l %%N in (1,1,%display_answer_count%) do if "!display_answer_box_%%N!"=="%~1" (
+    set "page_box_title=!page_box_title!!display_answer_how_%%N!"
+    set "page_box_answer=!display_answer_text_%%N!"
+    set "page_box_under=!start_page_result_%~1!"
+    if "!start_page_answered_box!"=="%~1" if defined start_page_check_text set "page_box_under=!start_page_check_text!"
+)
+if "%start_page_asking%"=="%~1" (call :write_page_text above) else call :write_page_line page_box_title
+set /a "page_box_columns=display_window_columns - 2, page_box_room=page_box_columns * START_PAGE_BOX_ROWS, page_box_cut=page_box_room - 3"
+if defined page_box_answer if not "!page_box_answer:~%page_box_room%!"=="" set "page_box_answer=!page_box_answer:~0,%page_box_cut%!..."
+call :write_page_box_edge l k
+if "%start_page_asking%"=="%~1" set /a "page_box_typed_row=page_row + 1"
+if "%start_page_asking%"=="%~1" set "page_prompt=%escape_character%[!page_box_typed_row!;2H%escape_character%[?25h"
+for /l %%R in (1,1,%START_PAGE_BOX_ROWS%) do call :write_page_box_row %%R
+call :write_page_box_edge m j
+if "%start_page_asking%"=="%~1" (call :write_page_text under) else call :write_page_line page_box_under
+endlocal & set "page_row=%page_row%" & set "page_prompt=%page_prompt%"
+exit /b 0
+
+:write_page_box_edge  left  right
+rem Caller's scope (:write_page_box, delayed expansion on): the box's upper or
+rem lower line between two corners, in DEC line drawing (l k m j the corners,
+rem q the line, x a side), so the script stays ASCII.
+set /a "page_row+=1"
+<nul set /p "=%escape_character%[%page_row%;1H%escape_character%[2K%display_drawing_on%%~1!display_box_line:~0,%page_box_columns%!%~2%display_drawing_off%"
+exit /b 0
+
+:write_page_box_row  n
+rem Caller's scope (:write_page_box, delayed expansion on): the box's nth row,
+rem its sides and its part of the answer. The right side is placed by its
+rem column, whatever width the answer's characters have.
+set /a "page_row+=1, page_box_offset=(%~1 - 1) * page_box_columns"
+set "page_box_part="
+if defined page_box_answer for %%O in (!page_box_offset!) do set "page_box_part=!page_box_answer:~%%O,%page_box_columns%!"
+<nul set /p "=%escape_character%[%page_row%;1H%escape_character%[2K%display_drawing_on%x%display_drawing_off%!page_box_part!%escape_character%[%display_window_columns%G%display_drawing_on%x%display_drawing_off%"
+exit /b 0
+
+:write_page_warnings
+rem The page's rows from page_warnings_row to page_last_row: how many warnings
+rem there are, then the newest that fit, one row each. Part of the page
+rem (:write_start_page), and on its own when one is added (:add_warning).
+setlocal DisableDelayedExpansion
+set "page_warning_count=0"
+if exist "%temp_warnings%" for /f "usebackq delims=" %%L in ("%temp_warnings%") do set /a "page_warning_count+=1"
+set "page_warnings_title=Warnings: none so far"
+if %page_warning_count% gtr 0 set "page_warnings_title=Warnings (%page_warning_count%)"
+set /a "page_row=page_warnings_row - 1, page_warning_number=0, page_first_warning=page_warning_count - page_last_row + page_warnings_row + 1"
+if %page_warnings_row% leq %page_last_row% call :write_page_line page_warnings_title
+if %page_warning_count% gtr 0 for /f "usebackq delims=" %%L in ("%temp_warnings%") do (
+    set "page_warning_line=  %%L"
+    call :write_page_warning
+)
+set /a "page_empty_row=page_row + 1"
+for /l %%R in (%page_empty_row%,1,%page_last_row%) do call :write_page_line
+endlocal
+exit /b 0
+
+:write_page_warning
+rem Caller's scope (:write_page_warnings): one warning, if it is among the
+rem newest that fit.
+set /a "page_warning_number+=1"
+if %page_warning_number% geq %page_first_warning% call :write_page_line page_warning_line
+exit /b 0
+
+:write_page_text  above-or-under
+rem Caller's scope for page_row: the lines of one of :write_page_question's
+rem files. Read with delayed expansion off: they may name a path.
+setlocal DisableDelayedExpansion
+for /f "usebackq delims=" %%L in ("%display_directory%\page_%~1.tmp") do (
+    set "page_text_line=%%L"
+    call :write_page_line page_text_line
+)
+endlocal & set "page_row=%page_row%"
+exit /b 0
+
+:write_page_line  [textVar]
+rem Caller's scope for page_row: the next row, erased and written, cut to the
+rem window with "..."; its tag coloured as :colour_for_console does. Without
+rem textVar an empty row. Last of the page's helpers: cmd looks for a label from
+rem the caller down.
+set /a "page_row+=1"
+setlocal EnableDelayedExpansion
+set "page_line="
+if not "%~1"=="" set "page_line=!%~1!"
+if defined page_line if not "!page_line:~%display_line_room%!"=="" set "page_line=!page_line:~0,%display_cut_length%!..."
+if defined page_line if defined console_colour (
+    if "!page_line:~0,6!"=="[INFO]" set "page_line=%coloured_info_tag%!page_line:~6!"
+    if "!page_line:~0,8!"=="  [WARN]" set "page_line=  %coloured_warn_tag%!page_line:~8!"
+)
+<nul set /p "=%escape_character%[%page_row%;1H%escape_character%[2K!page_line!"
+endlocal & exit /b 0
 
 :draw_stopped_run
 rem Caller's scope (:abort, inside the display): the STOPPED block as the
@@ -10745,7 +11035,6 @@ set "stopped_text_path=%display_directory%\result.tmp"
 set "stopped_text_width=%OUTPUT_WIDTH%"
 call :write_stopped_text
 set "display_stopped_frame=1"
-set "display_answer_count=0"
 call :draw_stopped_frame
 call :save_last_frame
 exit /b 0
@@ -10779,34 +11068,37 @@ exit /b 0
 rem Caller's scope: a frame's own lines, laid out for the window:
 rem display_text_path, emptied; display_text_width, OUTPUT_WIDTH or the
 rem window's width less one; display_line_room, what a line may hold, and
-rem display_cut_length, where a longer one is cut before its "...".
+rem display_cut_length, where a longer one is cut before its "...";
+rem display_window_small, defined where the display has no room (a size that
+rem can't be read is taken as 25 x 80, as :dashboard_layout does).
 set "display_text_path=%display_directory%\frame.tmp"
 type nul >"%display_text_path%"
 set "temp_dashboard_size=%display_directory%\dashboard_size.tmp"
 call :dashboard_read_window_size
 set "display_window_rows=%console_window_rows%"
 set "display_window_columns=%console_window_columns%"
+if "%display_window_rows%"=="unknown" set "display_window_rows=25"
+if "%display_window_columns%"=="unknown" set "display_window_columns=80"
+set "display_window_small="
+if %display_window_rows% lss %DASHBOARD_MIN_WINDOW_ROWS% set "display_window_small=1"
+if %display_window_columns% lss %DASHBOARD_MIN_WINDOW_COLUMNS% set "display_window_small=1"
 set /a "display_line_room=display_window_columns - 1, display_cut_length=display_window_columns - 4"
 set "display_text_width=%OUTPUT_WIDTH%"
 if %display_line_room% lss %OUTPUT_WIDTH% set "display_text_width=%display_line_room%"
 exit /b 0
 
 :draw_display_frame  rowsBelow
-rem The screen cleared and drawn from the top: the project and version, the
-rem elevation notice, the answers so far, then display_text_path's lines,
-rem with rowsBelow rows kept under them. What doesn't fit goes in this
-rem order: the art (never with /nopause), the notice, the empty lines, the
-rem oldest answers.
+rem (:draw_stopped_frame) The screen cleared and drawn from the top: the
+rem project and version, the elevation notice, then display_text_path's
+rem lines, with rowsBelow rows kept under them. What doesn't fit goes in this
+rem order: the art (never with /nopause), the notice, the empty line.
 setlocal DisableDelayedExpansion
 set "frame_text_rows=0"
 for /f "usebackq delims=" %%L in ("%display_text_path%") do set /a "frame_text_rows+=1"
 set /a "frame_rows_free=display_window_rows - 2 - frame_text_rows - %~1"
 if %frame_rows_free% lss 0 set "frame_rows_free=0"
-set "frame_answers=%display_answer_count%"
-if %frame_answers% gtr %frame_rows_free% set "frame_answers=%frame_rows_free%"
-set /a "frame_rows_free-=frame_answers, frame_first_answer=display_answer_count - frame_answers + 1"
 set "frame_spaced="
-if %frame_rows_free% geq 2 set /a "frame_rows_free-=2, frame_spaced=1"
+if %frame_rows_free% geq 1 set /a "frame_rows_free-=1, frame_spaced=1"
 set "frame_notice="
 if defined display_notice if %frame_rows_free% geq 1 set /a "frame_rows_free-=1, frame_notice=1"
 <nul set /p "=%escape_character%[?25l%escape_character%[H%escape_character%[J"
@@ -10814,8 +11106,6 @@ if not defined argument_nopause if %display_window_columns% geq 80 if %frame_row
 call :echo_display_line display_heading
 if defined frame_notice call :echo_display_line display_notice
 if defined frame_spaced echo(
-for /l %%N in (%frame_first_answer%,1,%display_answer_count%) do call :echo_display_line display_answer_%%N
-if defined frame_spaced if not "%frame_answers%"=="0" echo(
 for /f "usebackq delims=" %%L in ("%display_text_path%") do (
     set "frame_line=%%L"
     call :echo_display_line frame_line
