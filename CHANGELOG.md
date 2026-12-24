@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Robocopy's output lines are no longer counted against those written into
   the log. Only a path of over about 8,100 characters could be left out of
   it, and such a run fails anyway.
+- A file in the staged run record that the run doesn't write is no longer
+  looked for before the record is sealed. One would be written unsealed, and
+  the next copy or `/check` fails on it. A record file that is missing, empty
+  or can't be hashed still means no run record and FAIL, now in one message.
 
 ## 2.10.0 - 2026-12-23
 
