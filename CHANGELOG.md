@@ -114,6 +114,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/check` of that set now fails too, naming each run record the history
   doesn't list; until now it warned of them and could pass. The same goes
   for a set in which an earlier version wrote the list.
+- `chkntfs` as a second way to read a volume's file system where `fsutil`
+  can't. Where `fsutil` failed in testing, `chkntfs` failed too. A file
+  system that can't be read is a warning, as before.
+- `/update` no longer compares the download's version line with the release.
+  The download's SHA-256 must still be the published one.
+- After `/update` has replaced the script from an open Command Prompt, that
+  one run, in the plain output, waits for Ctrl+C at its end as a
+  double-clicked one does. Until now it ended without waiting.
 
 ## 2.10.0 - 2026-12-23
 
