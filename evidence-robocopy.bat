@@ -4879,24 +4879,24 @@ rem of robocopy's walk, in link_candidate_path (a file, or a directory with
 rem its trailing backslash; empty for a line that names no path). A link
 rem (the L attribute) that isn't in the destination is reported. The source
 rem directory's own line is passed over: its contents were copied whatever
-rem it is.
+rem it is. The path only as !...!: a %...% line that passes cmd's 8,191
+rem characters ends the script (issue 81).
 if not defined link_candidate_path exit /b 0
-if /i "%link_candidate_path%"=="%source_with_backslash%" exit /b 0
-if "%link_candidate_path:~-1%"=="\" set "link_candidate_path=%link_candidate_path:~0,-1%"
+setlocal EnableDelayedExpansion
+if /i "!link_candidate_path!"=="!source_with_backslash!" (endlocal & exit /b 0)
+if "!link_candidate_path:~-1!"=="\" set "link_candidate_path=!link_candidate_path:~0,-1!"
 set "link_candidate_attributes="
-for %%A in ("%link_candidate_path%") do set "link_candidate_attributes=%%~aA"
-if not defined link_candidate_attributes exit /b 0
-if not "%link_candidate_attributes:~8,1%"=="l" exit /b 0
-set "skipped_link_path=%link_candidate_path%"
-call :report_skipped_link
-exit /b 0
+for %%A in ("!link_candidate_path!") do set "link_candidate_attributes=%%~aA"
+if defined link_candidate_attributes if "!link_candidate_attributes:~8,1!"=="l" call :report_skipped_link
+endlocal & exit /b 0
 
 :report_skipped_link
-rem Caller's scope (:check_listed_link): one link, in skipped_link_path.
-call :link_was_copied skipped_link_path && exit /b 0
-set "msg=Not copied: %skipped_link_path% is a link (a junction or symbolic link), which robocopy doesn't follow (/xj): what it points to is not part of this copy."
+rem Caller's scope (:check_listed_link, delayed expansion on): one link, in
+rem link_candidate_path.
+call :link_was_copied link_candidate_path && exit /b 0
+set "msg=Not copied: !link_candidate_path! is a link (a junction or symbolic link), which robocopy doesn't follow (/xj): what it points to is not part of this copy."
 call :add_warning msg
-set "msg=[WARN] %msg%"
+set "msg=[WARN] !msg!"
 call :show_and_log msg
 exit /b 0
 
@@ -5035,26 +5035,26 @@ rem Add "[WARN] <text>" to the warnings list (the first section of the log
 rem header) and to the warnings repeated in the summary, unless the same
 rem warning is listed already (the history checks before and after the copy
 rem can find the same thing). The list is read with delayed expansion off,
-rem so a "!" in a listed warning survives the comparison.
+rem so a "!" in a listed warning survives the comparison. The text only as
+rem !...!: a link's path in it can be long (:check_listed_link).
 setlocal DisableDelayedExpansion
-call :copy_variable %~1 warning_text
 set "warning_already_listed="
 if exist "%temp_warnings%" for /f "usebackq delims=" %%L in ("%temp_warnings%") do (
     set "listed_warning=%%L"
-    call :is_same_warning && set "warning_already_listed=1"
+    call :is_same_warning %~1 && set "warning_already_listed=1"
 )
 if defined warning_already_listed (endlocal & exit /b 0)
 setlocal EnableDelayedExpansion
->>"!temp_warnings!" echo([WARN] !warning_text!
-set "tagged_warning=[WARN] !warning_text!"
+>>"!temp_warnings!" echo([WARN] !%~1!
+set "tagged_warning=[WARN] !%~1!"
 call :keep_summary_line tagged_warning warnings
 endlocal & endlocal & exit /b 0
 
-:is_same_warning
+:is_same_warning  msgVar
 rem Caller's scope (:add_warning): exit 0 if listed_warning is "[WARN] "
-rem followed by warning_text.
+rem followed by msgVar's text.
 setlocal EnableDelayedExpansion
-if "!listed_warning!"=="[WARN] !warning_text!" (endlocal & exit /b 0)
+if "!listed_warning!"=="[WARN] !%~1!" (endlocal & exit /b 0)
 endlocal & exit /b 1
 
 :read_clock_status
@@ -5587,6 +5587,9 @@ if "%over_limit_count%"=="unknown" (
 )
 if %over_limit_count% equ 0 exit /b 0
 call :format_decimal_string over_limit_example_size over_limit_example_size_text
+rem A path over 4,000 characters is cut: the line below could pass cmd's
+rem 8,191 characters, which ends the script (issue 81).
+if not "%over_limit_example_path:~4000,1%"=="" set "over_limit_example_path=%over_limit_example_path:~0,1000%..."
 set "abort_reason=The destination's file system is %destination_filesystem%, which can't hold a file of %filesystem_file_limit_text% or more, and the source has %over_limit_count% such file(s), e.g. %over_limit_example_path% (%over_limit_example_size_text% bytes): the copy would fail part-way. Choose a destination with another file system. Nothing was copied."
 exit /b 1
 
@@ -5704,7 +5707,11 @@ rem of the pass's table. The listing ends with robocopy's job summary (its
 rem rows have a second token too): once as many files as the listing
 rem counted are in the table, the rest of the lines are the summary. The
 rem bytes up to the file's end are added up in two parts, whole millions
-rem and the rest (set /a is 32-bit), and kept as one digit string.
+rem and the rest (set /a is 32-bit), and kept as one digit string. A path
+rem over 4,000 characters is kept as "?", which no line of robocopy's
+rem matches: its own line could pass cmd's 8,191 characters, which ends the
+rem script (issue 81).
+if not "%count_copy_pass_files_path:~4000,1%"=="" set "count_copy_pass_files_path=?"
 if %count_copy_pass_files_index% geq %count_copy_pass_files_total% exit /b 0
 set /a "count_copy_pass_files_index+=1"
 set "count_copy_pass_files_mb=%count_copy_pass_files_size:~0,-6%"
@@ -11110,9 +11117,11 @@ exit /b 0
 
 :dashboard_keep_list_line  kind
 rem Caller's scope (:dashboard_read_list_lines, delayed expansion off): the
-rem line read, as the next of the kind's lines (1 to DASHBOARD_LIST_ROWS_MAX).
+rem line read, as the next of the kind's lines (1 to DASHBOARD_LIST_ROWS_MAX),
+rem cut to 8,000 characters, more than any window shows: a %...% line that
+rem passes cmd's 8,191 characters ends the script (issue 81).
 set /a "dashboard_list_index+=1"
-for /l %%N in (1,1,%DASHBOARD_LIST_ROWS_MAX%) do if "%dashboard_list_index%"=="%%N" set "dashboard_%~1_line_%%N=%dashboard_list_line%"
+for /l %%N in (1,1,%DASHBOARD_LIST_ROWS_MAX%) do if "%dashboard_list_index%"=="%%N" set "dashboard_%~1_line_%%N=%dashboard_list_line:~0,8000%"
 exit /b 0
 
 rem -- The display's hand-over -------------------------------------------------
@@ -11912,10 +11921,12 @@ exit /b 0
 :dashboard_error_text
 rem Caller's scope: dashboard_copy_error_text from the count and the last
 rem ERROR line, which starts at its "ERROR" word (robocopy's local time
-rem before it is left out; a line in another language is shown whole).
+rem before it is left out), cut to 8,000 characters
+rem (:dashboard_keep_list_line).
 setlocal EnableDelayedExpansion
 set "text=!dashboard_copy_last_error!"
 if defined text set "text=!text:*ERROR=ERROR!"
+if defined text set "text=!text:~0,8000!"
 endlocal & set "dashboard_copy_error_text=ERROR lines: %dashboard_copy_error_lines%; latest: %text%"
 exit /b 0
 
