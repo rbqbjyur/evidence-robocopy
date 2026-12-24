@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   display's environment and its Source and Destination sections laid out for
   the other width. Only the display was affected. In every version since
   2.6.0.
+- Evidence that isn't in a set, copied again into the set made from it when
+  that set had run records but no usable history, could pass: the Run records
+  row said the records matched the history, and nothing said it was gone.
+  Each such run record is now named and fails the run. The evidence was
+  verified against its source as usual. Not new in 2.10.0.
 
 ### Changed
 - The refusal for too little free space, and the one for a file too big for
@@ -91,6 +96,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows the environment and the progress without them. A forensic run's log
   has them all; a `/nonforensic` run, which keeps no log, shows them in a
   wider window or in the plain output.
+- The list of older run records a copy wrote when the set it copied had run
+  records but no usable history (`…_runs_outside_history.csv`). Such a copy
+  fails, as before, and starts the history again. Every later copy or
+  `/check` of that set now fails too, naming each run record the history
+  doesn't list; until now it warned of them and could pass. The same goes
+  for a set in which an earlier version wrote the list.
 
 ## 2.10.0 - 2026-12-23
 
