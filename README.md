@@ -573,9 +573,11 @@ failed write; later copies warn about the `.partial`.
 - **Script check** (its own line in the summary). The script is compared
   with the previous run's: the version from that run's sealed history, the
   SHA-256 from its sealed log. A newer version is a warning; an older
-  version, or the same version with a different SHA-256, fails the run. The
-  script never vouches for itself: a difference is flagged for the analyst
-  to verify both scripts against the published release. The script copy
+  version, or the same version with a different SHA-256, fails the run, and
+  so does a previous version that can't be read or, for the same version, a
+  SHA-256 that can't. The script never vouches for itself: a difference is
+  flagged for the analyst to verify both scripts against the published
+  release. The script copy
   beside the evidence comes by one route, decided before copying: the
   source set's copy with the same name if it is a newer version, otherwise
   the script that ran. A newer copy already in the destination is left as
