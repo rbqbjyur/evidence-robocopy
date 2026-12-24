@@ -2260,9 +2260,8 @@ rem the set, one rename within its volume (done or not), then point the run
 rem at its new path: the source names (the set is this run's source too)
 rem and the history this run continues; the destination names already name
 rem the new location. A move that fails leaves the set where it was, and
-rem the run stops with the reason; a state the move shouldn't leave (both
-rem paths present, or neither) stops it too, for the user to look at before
-rem anything else. The move is recorded in the run record
+rem the run stops with the reason; a set at neither path stops it too, for
+rem the user to look at first. The move is recorded in the run record
 rem (:write_relocation_record), sealed with it.
 set "msg=Moving %relocate_from_path% to %relocate_target_path% ..."
 call :show msg
@@ -2273,13 +2272,8 @@ set "relocate_old_present="
 set "relocate_new_present="
 call :is_directory relocate_from_with_backslash && set "relocate_old_present=1"
 call :is_directory relocate_target_with_backslash && set "relocate_new_present=1"
-if defined relocate_old_present if not defined relocate_new_present (
-    set "abort_reason=The set couldn't be moved (move's exit code %relocate_move_exit_code%: a file in it may be open, or the new location may not be writable). Nothing was changed: the set is still at %relocate_from_path%."
-    exit /b 1
-)
-if defined relocate_old_present if defined relocate_new_present (
-    set "abort_reason=After the move both %relocate_from_path% and %relocate_target_path% exist: check both before doing anything else. Nothing of this run is recorded."
-    set "stopped_coverage=both paths exist after the move; nothing was verified"
+if defined relocate_old_present (
+    set "abort_reason=The set couldn't be moved (move's exit code %relocate_move_exit_code%: a file in it may be open, or the new location may not be writable). The set is still at %relocate_from_path%."
     exit /b 1
 )
 if not defined relocate_new_present (
@@ -2647,13 +2641,8 @@ rem probe_name, and probe_path with the directory. Exit 1, with
 rem probe_problem, when it couldn't be made or can't be found. IF EXIST
 rem finds a file through FindFirstFile, which a directory that denies
 rem listing refuses even for a file just made in it, and DEL finds it the
-rem same way (round 15.13: an elevated run's empty share root denying
-rem listing passed :confirm_directory_readable's root branch, and the file
-rem was left there, reported as never created). So a file made but not found
-rem is followed by :confirm_directory_readable on its directory, which holds
-rem the file by then, so the root branch can't read it as empty: a directory
-rem that can't be listed is named with the file, which may still be there,
-rem to remove by hand (no removal is tried: DEL finds it as IF EXIST does).
+rem same way. So a file made but not found may still be there, to remove by
+rem hand (no removal is tried).
 set "probe_problem="
 set "probe_name=%PROBE_FILE_PREFIX%%RANDOM%%RANDOM%%RANDOM%.tmp"
 call :copy_variable %~1 probe_write_directory
@@ -2667,9 +2656,7 @@ if exist "%probe_path%" (
     exit /b 1
 )
 if exist "%probe_path%" exit /b 0
-set "probe_problem=the probe file %probe_path% was created but can't be found: its directory couldn't be listed (access denied, or the device isn't readable), so the file may still be there: remove it by hand"
-call :confirm_directory_readable probe_write_directory || exit /b 1
-set "probe_problem=the probe file %probe_path% was created, but then couldn't be found"
+set "probe_problem=the probe file %probe_path% was created but can't be found, so it may still be there: remove it by hand (usual causes: the directory can't be listed, or the device isn't readable any more)"
 exit /b 1
 
 :remove_probe_file
@@ -4299,12 +4286,12 @@ if "%utc_clock_failed%"=="1" (
     call :add_warning msg
 )
 if defined destination_filesystem if defined FILESYSTEM_WARNING_%destination_filesystem% call :warn_destination_filesystem
-rem A network drive's file system can't be read and its times are compared
-rem to 2 s (:check_metadata), so the warning's reason doesn't apply to it.
+rem A drive letter whose file system can't be read (not elevated, the system
+rem volume's; a subst letter's) gets no warning: robocopy itself allows a
+rem FAT or exFAT destination there 2 s (seen on Windows 11 25H2), but not one
+rem behind a link.
 if defined source_volume_problem call :warn_volume_not_determined source
 if defined destination_volume_problem call :warn_volume_not_determined destination
-if not defined source_volume_problem if not defined source_filesystem if not "%source_volume_serial%"=="n/a" if not defined source_network_remote call :warn_unknown_filesystem source "%source_path:~0,2%"
-if not defined destination_volume_problem if not defined destination_filesystem if not "%destination_volume_serial%"=="n/a" if not defined destination_network_remote call :warn_unknown_filesystem destination "%destination_volume_directory:~0,2%"
 call :check_write_mode
 call :find_drive_root_housekeeping source yes
 call :find_drive_root_housekeeping destination yes
@@ -5010,20 +4997,6 @@ setlocal DisableDelayedExpansion
 set "mapping_remote="
 if defined tool_net for /f "tokens=1,* delims=\" %%A in ('2^>nul ^<nul "%tool_net%" use %~1') do if not defined mapping_remote if not "%%B"=="" set "mapping_remote=\\%%B"
 endlocal & set "%~2=%mapping_remote%"
-exit /b 0
-
-:warn_unknown_filesystem  side  drive
-rem fsutil couldn't read the side's file system (not elevated, it can't read
-rem the system volume; test round 8). Times are then compared exactly unless
-rem the other side needs /fft, so a FAT or exFAT volume could fail the metadata
-rem check: the warning says why in advance. The verdict is unaffected.
-set "volume_place=%~2"
-if defined %~1_volume_mount_path call :copy_variable %~1_volume_mount_path volume_place
-set "msg=The %~1 volume's file system (%volume_place%) couldn't be read"
-if not defined is_elevated set "msg=%msg% (not elevated: fsutil can't read some volumes, such as the system volume)"
-set "msg=%msg%: if it is FAT or exFAT, last-modified times compared exactly can differ by up to 2 s and fail the metadata check."
-call :add_warning msg
-set "filesystem_warned_%~1=1"
 exit /b 0
 
 :warn_volume_not_determined  side
@@ -6067,36 +6040,22 @@ exit /b 0
 rem Write the side's CSV (in the staging directory; side: source, destination or
 rem custody): header plus rows sorted by
 rem relative path, so it doesn't depend on the order in which a file system
-rem lists files. The rows are counted at each stage, and a record short of
-rem its rows fails by name (exit 1). First the rows written against the
-rem files hashed (hashed_count_<side>, 2.9.1, the holistic review of
-rem 2.9.0): :hash_listed_file appends each row unchecked, and a row lost
-rem there left its file out of the record while the run passed (on a
-rem copy-on the compare line still paired it with the reference). Then
-rem the rows sorted against the rows written: sort writes nothing at all
-rem when a record passes its limit (4,096 characters by default; round
-rem 12.6: both hash records empty, the run failing "Nothing was
-rem verified").
+rem lists files. The rows in the finished record are counted against the
+rem files hashed (hashed_count_<side>), and a record short of a row fails by
+rem name (exit 1): :hash_listed_file appends each row unchecked, and sort
+rem writes nothing at all when a record passes its limit (4,096 characters
+rem by default).
 setlocal EnableDelayedExpansion
 >"!staged_hash_csv_%~1!" echo "File","SHA-256"
-set "rows_to_sort=0"
 set "rows_sorted=0"
 if exist "!temp_hash_rows_%~1!" (
     "%tool_sort%" "!temp_hash_rows_%~1!" >>"!staged_hash_csv_%~1!"
-    "%tool_find%" /c /v "" <"!temp_hash_rows_%~1!" >"!temp_count!" 2>nul
-    for /f "usebackq" %%N in ("!temp_count!") do set "rows_to_sort=%%N"
     "%tool_find%" /c /v "" <"!staged_hash_csv_%~1!" >"!temp_count!" 2>nul
     for /f "usebackq" %%N in ("!temp_count!") do set /a "rows_sorted=%%N - 1"
 )
 set "files_hashed=!hashed_count_%~1!"
-if !rows_to_sort! neq !files_hashed! (
-    set "msg=[FAIL] The %~1 hash record holds !rows_to_sort! rows for the !files_hashed! files hashed: a row was lost, so the record can't be relied on."
-    call :show_and_log msg
-    call :remember_problem msg
-    endlocal & exit /b 1
-)
-if !rows_sorted! equ !rows_to_sort! (endlocal & exit /b 0)
-set "msg=[FAIL] The %~1 hash record holds !rows_sorted! of its !rows_to_sort! rows: sorting them failed, so the record can't be relied on."
+if !rows_sorted! equ !files_hashed! (endlocal & exit /b 0)
+set "msg=[FAIL] The %~1 hash record couldn't be confirmed to hold one row for each of the !files_hashed! files hashed, so it can't be relied on (usual causes: the drive with TEMP is full, or sorting the rows failed)."
 call :show_and_log msg
 call :remember_problem msg
 endlocal & exit /b 1
@@ -6232,7 +6191,12 @@ for /f "usebackq" %%N in ("%temp_count%") do set "compare_lines_to_sort=%%N"
 set "compare_line_count=0"
 "%tool_find%" /c /v "" <"%temp_compare_lines_sorted%" >"%temp_count%" 2>nul
 for /f "usebackq" %%N in ("%temp_count%") do set "compare_line_count=%%N"
-if %compare_line_count% neq %compare_lines_to_sort% call :report_compare_lines_lost compare_line_count compare_lines_to_sort
+if %compare_line_count% neq %compare_lines_to_sort% (
+    set "msg=[FAIL] Only %compare_line_count% of the %compare_lines_to_sort% compare lines came through sorting: the comparison can't be relied on."
+    call :show_and_log msg
+    call :remember_problem msg
+    set "hash_check_incomplete=1"
+)
 set "msg=Pairing %compare_line_count% entries (%compare_reference_label% and destination) ..."
 call :show msg
 set "previous_path="
@@ -6451,16 +6415,6 @@ set "msg=[FAIL] Only !%~1! of the !%~2! %~3 were accounted for: the listing coul
 call :show_and_log msg
 call :remember_problem msg
 endlocal & exit /b 0
-
-:report_compare_lines_lost  sortedVar  totalVar
-rem The compare lines came short out of sorting (:compare_with_reference):
-rem the Hash check is incomplete.
-setlocal EnableDelayedExpansion
-set "msg=[FAIL] Only !%~1! of the !%~2! compare lines came through sorting: the comparison can't be relied on."
-call :show_and_log msg
-call :remember_problem msg
-endlocal & set "hash_check_incomplete=1"
-exit /b 0
 
 :check_history_against_records  mode  historyVar  recordsRootVar
 rem The one history checker (README, "History and run records"): a history
@@ -7492,7 +7446,6 @@ set "record_count=0"
 set "records_matching=0"
 set "records_robocopy_exit_codes=0"
 set "run_record_in_place="
-set "publish_listing_failed="
 call :publish_staged_directory records
 set "run_record_rename_attempted="
 if %records_matching% equ %record_count% if %record_count% gtr 0 set "run_record_rename_attempted=1"
@@ -7501,7 +7454,6 @@ if %record_count% gtr 0 if not defined run_record_in_place call :report_run_reco
 call :publish_staged_directory root
 if defined run_record_in_place if defined run_seal_sha256 call :publish_root_history new
 if not defined run_record_in_place if defined history_base_path call :publish_root_history continued
-if defined publish_listing_failed goto publish_records_failed
 if %record_count% equ 0 goto publish_records_done
 if not %records_matching% equ %record_count% goto publish_records_failed
 if not defined run_record_in_place goto publish_records_failed
@@ -7518,23 +7470,13 @@ rd "%staged_root_dir%" >nul 2>&1
 rd "%staging_dir%" >nul 2>&1
 endlocal & set "result_record_written=%record_written_text%" & set "log_published=%log_was_published%" & exit /b 0
 :publish_records_failed
-rem What failed, as the step that failed: files not intact, the staged
-rem files not all listed, or (every file intact) the rename from
-rem .partial, or no run record file to write, so no rename was tried
-rem (2.9.2, round 14.9: "Only 6 of 6 ... intact").
-set "msg=[WARN] Only %records_matching% of %record_count% custody files reached the destination intact (robocopy exit codes combined: %records_robocopy_exit_codes%). All of them are kept here:"
-set "record_written_text=FAIL: only %records_matching% of %record_count% custody files reached the destination intact; all are kept in TEMP (see Record written above)"
-if %records_matching% equ %record_count% if defined run_record_rename_attempted (
+rem What failed: files not confirmed, or (every file confirmed) the rename
+rem from .partial.
+set "msg=[WARN] Whether every custody file is in the destination intact couldn't be confirmed (confirmed: %records_matching%; robocopy exit codes combined: %records_robocopy_exit_codes%). This run removed none of them from TEMP:"
+set "record_written_text=FAIL: whether every custody file is in the destination intact couldn't be confirmed (confirmed: %records_matching%); none was removed from TEMP (see Record written above)"
+if %records_matching% equ %record_count% (
     set "msg=[WARN] All %record_count% custody files written reached the destination intact, but the run record couldn't be renamed from %run_utc_stamp%%PARTIAL_RUN_SUFFIX% (see above). All of them are kept here:"
     set "record_written_text=FAIL: the run record couldn't be renamed from %run_utc_stamp%%PARTIAL_RUN_SUFFIX%; all custody files are kept in TEMP (see Record written above)"
-)
-if %records_matching% equ %record_count% if not defined run_record_rename_attempted (
-    set "msg=[WARN] The custody files written reached the destination intact, but no file of this run's record was found in TEMP to write. All of them are kept here:"
-    set "record_written_text=FAIL: no file of this run's record was found in TEMP to write; all custody files are kept in TEMP (see Record written above)"
-)
-if defined publish_listing_failed (
-    set "msg=[WARN] The staged files couldn't all be listed (see above), so whether every custody file reached the destination can't be told. All of them are kept here:"
-    set "record_written_text=FAIL: the staged files couldn't all be listed, so whether every custody file was written can't be told; all are kept in TEMP (see Record written above)"
 )
 call :show_write_back_problem msg
 set "msg=       %staging_dir%"
@@ -7635,14 +7577,18 @@ rem this run's <run UTC>.partial directory) or root (staged_root_dir to the
 rem destination set directory; the history is published separately). Nothing
 rem is overwritten, except a script copy this run replaces
 rem (:choose_script_copy).
-rem Copies the staged files, then checks each one in the destination.
+rem Copies the staged files, then checks each one in the destination. A
+rem staged directory that can't be listed, or a run record's with no file in
+rem it (TEMP cleaned or gone since the seal), counts as one file that wasn't
+rem written: the write-back fails.
 if "%~1"=="records" (set "publish_from=%staged_records_dir%") else set "publish_from=%staged_root_dir%"
 if "%~1"=="records" (set "publish_to=%destination_partial_run_dir%") else set "publish_to=%destination_set_path%"
 if "%~1"=="records" (set "publish_to_with_backslash=%destination_partial_run_dir%\") else set "publish_to_with_backslash=%destination_set_with_backslash%"
 set "publish_count=0"
 set "publish_from_with_backslash=%publish_from%\"
-call :list_directory "/b /a-d" publish_from_with_backslash temp_directory_listing || goto publish_staged_directory_unlistable
+call :list_directory "/b /a-d" publish_from_with_backslash temp_directory_listing || (set /a "record_count+=1" & exit /b 0)
 for /f "usebackq eol=/ delims=" %%F in ("%temp_directory_listing%") do if /i not "%%F"=="%HISTORY_FILE_NAME%" set /a "publish_count+=1"
+if %publish_count% equ 0 if "%~1"=="records" set /a "record_count+=1"
 if %publish_count% equ 0 exit /b 0
 set /a "record_count+=publish_count"
 set "publish_overwrite_flags=/xc /xn /xo"
@@ -7653,13 +7599,6 @@ for /f "usebackq eol=/ delims=" %%F in ("%temp_directory_listing%") do if /i not
     set "record_name=%%F"
     call :check_record_in_destination record_name publish_from publish_to_with_backslash
 )
-exit /b 0
-:publish_staged_directory_unlistable
-rem The staged files couldn't be listed (TEMP unreadable or gone), so none
-rem was written from there, and the write-back fails (:publish_records).
-set "msg=[FAIL] The staged files in %publish_from% couldn't be listed (access denied, missing, or the device isn't readable): they were not written to the destination."
-call :show_write_back_problem msg
-set "publish_listing_failed=1"
 exit /b 0
 
 :publish_root_history  which
