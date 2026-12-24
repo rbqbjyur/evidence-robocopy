@@ -150,7 +150,9 @@ times and the prompts twice, and waits are shortened.
   copy isn't checked against an earlier record; run records the Run records
   check will fail; a newer script than the previous run's; the set was moved
   or copied by other means; the source, or the source set's evidence
-  directory, is a junction, a symbolic link or a mounted volume; part of the
+  directory, is a junction, a symbolic link or a mounted volume; a path
+  leads through a junction or a symbolic link, so its volume isn't
+  determined; part of the
   source couldn't be listed, so whether the destination is inside that part
   couldn't be told; the console couldn't be switched
   to UTF-8. Links in the source that weren't copied are found after the
@@ -619,7 +621,8 @@ and the new as the destination, and a sealed `…_relocation.txt` in the run
 record saying it was a move, not a copy. Later copies compare the set's
 location with that row, so a set put right this way isn't flagged as moved
 by other means. Refused: a location that exists, another volume (that is a
-copy), a network path (its volume can't be read), a location inside the
+copy), a network path (its volume can't be read), a path through a junction
+or a symbolic link (its volume isn't determined), a location inside the
 set, raw evidence, and the set the script itself runs from. A move that
 fails leaves the set where it was, and the run stops with the reason.
 
@@ -717,9 +720,10 @@ are shown under their counts; the plain output lists them all.
   the mounted volume, and the part that can't be listed fails the copy.
 - Check a `/nonforensic` destination for being inside the source by a path
   that doesn't show it. The same directory under two paths is refused.
-- Name the right volume for a path that leads to another volume through a
-  junction, a symbolic link or a mounted volume: the log, the history, the
-  free-space check and the file size limit go by the drive letter's volume.
+- Name the volume behind a junction or a symbolic link on the way to a
+  directory: the log and the history then say it couldn't be determined, a
+  warning, and the FAT32 file size limit isn't checked. A volume mounted at a
+  folder is recorded with its own label, serial number and file system.
 - Remove its probe file from a destination set directory it can't list.
   Elevated, an empty drive or share root that denies the account listing
   reads as empty, so the probe file is created there but can't be found:
