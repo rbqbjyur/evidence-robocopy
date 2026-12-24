@@ -218,12 +218,6 @@ set "DRIVE_ROOT_HOUSEKEEPING_FILES=%DRIVE_ROOT_HOUSEKEEPING_FILES%|Thumbs.db"
 rem   Linux desktops: GNOME volume info, KDE directory settings
 set "DRIVE_ROOT_HOUSEKEEPING_FILES=%DRIVE_ROOT_HOUSEKEEPING_FILES%|.xdg-volume-info|.directory"
 
-rem Directories of recovered fragments at a drive root ("|"-separated, * and ?
-rem allowed): chkdsk (FOUND.000, ...) and Android (LOST.DIR). They are copied
-rem as contents, never skipped (they may hold pieces of evidence files), but
-rem their presence means the drive has had file-system repairs: a warning.
-set "DRIVE_ROOT_RECOVERED_DIRS=FOUND.???|LOST.DIR"
-
 rem Copy passes, run in the order listed in COPY_PASSES. Fields per pass <id>:
 rem   PASS_<id>_LABEL    text shown in the console and log
 rem   PASS_<id>_FILTER   robocopy file-size filter
@@ -697,7 +691,7 @@ set /a "DASHBOARD_MIN_WINDOW_ROWS=DASHBOARD_BLOCK_FIXED_LINES + 2 + DASHBOARD_LI
 set /a "DASHBOARD_MIN_WINDOW_COLUMNS=OUTPUT_WIDTH + 1"
 set "DASHBOARD_CELL_WIDTH=40"
 set "DASHBOARD_ENVIRONMENT_FIELDS=started host os account mode script elevated clock sync release sleep"
-set "DASHBOARD_HIGHLIGHTS=elevation_noted:elevated_summary:info clock_warned:time_source_summary:warn clock_warned:last_sync_summary:warn latest_release_warning:latest_release_summary:warn power_warned:sleep_summary:warn filesystem_warned_source:header_source_volume:warn filesystem_warned_destination:header_destination_volume:warn location_serial_warned:header_source_volume:warn location_path_warned:header_source_set:warn reference_missing_warned:header_reference_record:warn destination_not_empty_warned:destination_state_text:warn recovered_warned_source:pair_source_root_text:warn"
+set "DASHBOARD_HIGHLIGHTS=elevation_noted:elevated_summary:info clock_warned:time_source_summary:warn clock_warned:last_sync_summary:warn latest_release_warning:latest_release_summary:warn power_warned:sleep_summary:warn filesystem_warned_source:header_source_volume:warn filesystem_warned_destination:header_destination_volume:warn location_serial_warned:header_source_volume:warn location_path_warned:header_source_set:warn reference_missing_warned:header_reference_record:warn destination_not_empty_warned:destination_state_text:warn"
 set "DASHBOARD_FIELD_script_LABEL=Script"
 set "DASHBOARD_FIELD_script_VAR=header_script"
 set "DASHBOARD_FIELD_started_LABEL=Started (UTC)"
@@ -1305,7 +1299,6 @@ rem   utc_clock_failed           1 if no UTC_METHODS worked (see :get_utc_now)
 rem   compare_lines_done         compare lines paired so far (the live
 rem                              display's compare bar)
 rem   copy_pass_last             the last pass in COPY_PASSES (never skipped)
-rem   header_written             defined once the log header is complete
 for %%V in (copy_exit_codes copy_custody_exit_codes hashed_count_source hashed_count_destination hashed_count_custody unexpected_listing_lines hash_check_incomplete) do set "%%V=0"
 for %%V in (copy_files_copied copy_files_skipped copy_files_failed copy_files_mismatch copy_files_extras copy_files_total copy_passes_counted copy_counts_missing) do set "%%V=0"
 for %%V in (hashed_units_source hashed_units_destination hashed_units_custody listing_units_total) do set "%%V=0"
@@ -1316,13 +1309,12 @@ set "run_records_checked="
 set "run_records_warned="
 rem The display's highlights (DASHBOARD_HIGHLIGHTS): defined where the
 rem [WARN] or [INFO] they stand for is raised.
-for %%V in (elevation_noted clock_warned power_warned filesystem_warned_source filesystem_warned_destination location_serial_warned location_path_warned reference_missing_warned destination_not_empty_warned recovered_warned_source) do set "%%V="
+for %%V in (elevation_noted clock_warned power_warned filesystem_warned_source filesystem_warned_destination location_serial_warned location_path_warned reference_missing_warned destination_not_empty_warned) do set "%%V="
 set "metadata_check_ran="
 set "metadata_time_precision=exact"
 set "compare_lines_done=0"
 set "copy_pass_last="
 for %%P in (%COPY_PASSES%) do set "copy_pass_last=%%P"
-set "header_written="
 set "log_ready="
 set "log_sealed="
 set "exit_code=%EXIT_CODE_FAIL%"
@@ -3684,7 +3676,6 @@ set "temp_history_runs=%temp_path_prefix%_history_runs.tmp"
 set "temp_history_lines=%temp_path_prefix%_history_lines.tmp"
 set "temp_history_filled=%temp_path_prefix%_history_filled.tmp"
 set "temp_outside_history=%temp_path_prefix%_outside_history.tmp"
-set "temp_partial_warned=%temp_path_prefix%_partial_warned.tmp"
 set "temp_predating_records=%temp_path_prefix%_predating_records.tmp"
 set "temp_sealed_history_source=%temp_path_prefix%_sealed_history_source.tmp"
 set "temp_sealed_history_destination=%temp_path_prefix%_sealed_history_destination.tmp"
@@ -4285,13 +4276,10 @@ rem Before the copy, warn up front about run records that will fail the Run
 rem records check after it: no history beside the evidence although there
 rem are run records, runs the history lists without a run record, and run
 rem records the history doesn't list (other than those a history restart
-rem listed). Leftover <run>.partial directories (an interrupted write-back) are
-rem warned about here too, as is a history beside the evidence that was set
-rem aside (:resolve_set_history).
+rem listed). A history beside the evidence that was set aside
+rem (:resolve_set_history) is warned about here too.
 call :report_history_set_aside source before
 call :report_history_set_aside destination before
-call :precheck_partial_directories source
-call :precheck_partial_directories destination
 rem Not when the records directory couldn't be listed: that warning (above,
 rem :report_history_set_aside) is the one report for it (round 14.7).
 if defined history_base_missing if not defined source_records_unreadable (
@@ -4309,37 +4297,6 @@ if defined history_base_missing set "precheck_history="
 if defined history_base_missing set "precheck_records_root=%source_set_with_backslash%%RECORDS_DIR_NAME%"
 if not defined history_base_missing if not defined history_base_path exit /b 0
 call :check_history_against_records warn precheck_history precheck_records_root
-exit /b 0
-
-:precheck_partial_directories  side
-rem Caller's scope (:precheck_run_records): warn up front about leftover
-rem <run>.partial directories (interrupted write-backs) in the side's
-rem records directory, whether or not the set has a history (a set holding
-rem only a .partial has no earlier runs). Each name is warned about once
-rem (temp_partial_warned), also by :check_run_records after the copy.
-call :copy_variable %~1_set_with_backslash precheck_partial_set
-if not defined precheck_partial_set exit /b 0
-set "precheck_partial_records_root=%precheck_partial_set%%RECORDS_DIR_NAME%\"
-rem A records directory that couldn't be listed is reported by
-rem :resolve_set_history's report and the history checker, not here.
-call :list_directory "/b /ad" precheck_partial_records_root temp_directory_listing || exit /b 0
-for /f "usebackq eol=/ delims=" %%R in ("%temp_directory_listing%") do (
-    set "record_directory_name=%%R"
-    call :precheck_partial_directory
-)
-exit /b 0
-
-:precheck_partial_directory
-rem Caller's scope (:precheck_partial_directories): one directory, in
-rem record_directory_name. The name is record content, so it is written
-rem with :append_line_to_file, never expanded on a command line (2.9.1:
-rem an "&" in it ran a command).
-call :is_partial_run_directory record_directory_name || exit /b 0
-"%tool_findstr%" /x /l /c:"%record_directory_name%" "%temp_partial_warned%" >nul 2>&1 && exit /b 0
-set "msg=Run records: %record_directory_name% is an interrupted write-back (a run record never completed); it is outside the history."
-call :add_warning msg
-set "run_records_warned=1"
-call :append_line_to_file record_directory_name temp_partial_warned
 exit /b 0
 
 :is_partial_run_directory  nameVar
@@ -4404,7 +4361,7 @@ set "header_purpose=copy evidence, verify it and record the run"
 if "%run_kind%"=="check" set "header_purpose=verify a set in place and record the check"
 if "%run_kind%"=="relocate" set "header_purpose=move a set, verify it and record the move"
 if "%run_mode%"=="nonforensic" set "header_purpose=plain copy, not for evidence"
-call :write_header_opening log_destination_text both
+call :write_header_opening
 if "%run_mode%"=="forensic" call :log_field "Log during run" log_staged_path
 call :log_field "Script path" script_path
 call :log_field "Latest release" latest_release_text
@@ -4425,11 +4382,10 @@ call :log_field "Verify" header_verify
 call :log_field "Writes" header_writes
 call :write_header_warnings
 if "%run_mode%"=="forensic" (call :write_header_sets) else call :write_header_plain_directories
-set "header_written=1"
 exit /b 0
 
-:write_header_opening  logPathVar  target
-rem Caller's scope (:write_header, :write_abort_header): the header's title,
+:write_header_opening
+rem Caller's scope (:write_header): the header's title,
 rem "<tool> <version>: <header_purpose>" between heavy rules, then the
 rem fields every tool of the shared console frame has, in its order. Sets
 rem header_script, header_started, header_host, header_os and header_user
@@ -4441,17 +4397,17 @@ call :describe_host header_host
 call :describe_windows header_os
 call :describe_user header_user
 set "header_title=%header_script%: %header_purpose%"
-call :emit_line RULE_HEAVY %~2
-call :emit_free_text header_title %~2
-call :emit_line RULE_HEAVY %~2
-call :log_field "Started (UTC)" header_started %~2
-call :log_field "Host" header_host %~2
-call :log_field "OS" header_os %~2
-call :log_field "Account" header_user_account %~2
-call :log_field "Mode" header_mode %~2
-call :log_field "Script" header_script %~2
-if defined script_sha256 call :log_field "Script SHA-256" script_sha256 %~2
-if "%run_mode%"=="forensic" call :log_field "Log" %~1 %~2
+call :emit_line RULE_HEAVY both
+call :emit_free_text header_title both
+call :emit_line RULE_HEAVY both
+call :log_field "Started (UTC)" header_started
+call :log_field "Host" header_host
+call :log_field "OS" header_os
+call :log_field "Account" header_user_account
+call :log_field "Mode" header_mode
+call :log_field "Script" header_script
+if defined script_sha256 call :log_field "Script SHA-256" script_sha256
+if "%run_mode%"=="forensic" call :log_field "Log" log_destination_text
 exit /b 0
 
 :write_header_warnings
@@ -4478,22 +4434,6 @@ setlocal
 set "heading=%~1"
 if "%~2"=="file" (call :emit_line heading file) else call :write_section_heading heading %~2
 endlocal & exit /b 0
-
-:write_abort_header
-rem A forensic run aborted after its log was started but before its header
-rem (:abort): write what is known at that point, to the log only, so the
-rem kept log says what ran, where and when. The console keeps its one
-rem result block. The log stays where it was staged, so Log names that.
-set "header_purpose=run stopped before its header was complete"
-call :write_header_opening log_staged_path log
-call :log_field "Script path" script_path log
-call :log_field "Account SID" header_user_sid log
-call :log_field "Elevated" header_elevated log
-if defined source_path call :log_field "Source" source_path log
-if defined source_set_path call :log_field "Source set" source_set_path log
-if defined destination_path call :log_field "Destination" destination_path log
-if defined destination_set_path call :log_field "Destination set" destination_set_path log
-exit /b 0
 
 :write_header_sets
 rem Forensic run: the source and destination sections, set by set, one
@@ -4763,7 +4703,6 @@ rem to 2 s (:check_metadata), so the warning's reason doesn't apply to it.
 if not defined source_filesystem if not "%source_volume_serial%"=="n/a" if not defined source_network_remote call :warn_unknown_filesystem source "%source_path:~0,2%"
 if not defined destination_filesystem if not "%destination_volume_serial%"=="n/a" if not defined destination_network_remote call :warn_unknown_filesystem destination "%destination_volume_directory:~0,2%"
 call :check_write_mode
-call :check_recovered_fragments
 call :find_drive_root_housekeeping source yes
 call :find_drive_root_housekeeping destination yes
 if "%run_mode%"=="forensic" if not defined history_base_path if not defined history_base_missing (
@@ -4779,28 +4718,6 @@ if "%run_mode%"=="nonforensic" if not "%destination_was_empty%"=="1" (
     call :add_warning msg
     set "destination_not_empty_warned=1"
 )
-exit /b 0
-
-:check_recovered_fragments
-rem Warn if the source's or the destination's drive root holds directories of
-rem recovered fragments (DRIVE_ROOT_RECOVERED_DIRS): the drive has had
-rem file-system repairs.
-call :check_recovered_fragments_on source source
-if "%run_mode%"=="forensic" (call :check_recovered_fragments_on destination_set destination) else call :check_recovered_fragments_on destination destination
-exit /b 0
-
-:check_recovered_fragments_on  directoryKey  label
-rem Caller's scope: the :each_item callback adds to recovered_dirs_found.
-set "recovered_dirs_found="
-call :is_drive_root %~1_with_backslash || exit /b 0
-if "%~1"=="source" set "callback_drive_root=%source_with_backslash%"
-if "%~1"=="destination" set "callback_drive_root=%destination_with_backslash%"
-if "%~1"=="destination_set" set "callback_drive_root=%destination_set_with_backslash%"
-call :each_item DRIVE_ROOT_RECOVERED_DIRS find_recovered_dirs
-if not defined recovered_dirs_found exit /b 0
-set "msg=The %~2 drive holds directories of fragments recovered by file-system repairs (%recovered_dirs_found%): the drive may have been damaged. They are copied as contents."
-call :add_warning msg
-if "%~2"=="source" set "recovered_warned_source=1"
 exit /b 0
 
 :check_write_mode
@@ -4904,24 +4821,6 @@ call :relative_path %~1 source_with_backslash link_relative_path || (endlocal & 
 if exist "!destination_with_backslash!!link_relative_path!" (endlocal & exit /b 0)
 endlocal & exit /b 1
 
-:find_recovered_dirs  pattern
-rem :each_item callback: the directories matching one pattern at
-rem callback_drive_root. Each name goes to its helper by variable (a CALL
-rem argument is expanded a second time, so a "%" in a name would change).
-set "callback_pattern_path=%callback_drive_root%%~1"
-call :list_directory "/b /ad" callback_pattern_path temp_directory_listing callback_drive_root || (call :warn_drive_root_unlistable & exit /b 0)
-for /f "usebackq eol=/ delims=" %%F in ("%temp_directory_listing%") do (
-    set "callback_found_name=%%F"
-    call :add_recovered_dir callback_found_name
-)
-exit /b 0
-
-:add_recovered_dir  nameVar
-setlocal EnableDelayedExpansion
-if defined recovered_dirs_found (set "found=!recovered_dirs_found!, !%~1!") else set "found=!%~1!"
-endlocal & set "recovered_dirs_found=%found%"
-exit /b 0
-
 :find_drive_root_housekeeping  side  recordItems
 rem Find the housekeeping items present at the side's drive root, if its
 rem directory is a drive root: directories matching DRIVE_ROOT_HOUSEKEEPING_DIRS
@@ -4973,10 +4872,10 @@ exit /b 0
 
 :warn_drive_root_unlistable
 rem Caller's scope (the drive-root callbacks above): the drive root in
-rem callback_drive_root couldn't be listed, so its housekeeping items and
-rem recovered-fragment directories, if any, weren't found and none is
-rem excluded from the copy. One warning per root (:add_warning lists a text
-rem once); the copy or the listing of that root then fails on its own.
+rem callback_drive_root couldn't be listed, so its housekeeping items, if
+rem any, weren't found and none is excluded from the copy. One warning per
+rem root (:add_warning lists a text once); the copy or the listing of that
+rem root then fails on its own.
 set "msg=The drive root %callback_drive_root% couldn't be listed (access denied, or the device isn't readable): its housekeeping items, if any, weren't found, so none is excluded from the copy."
 call :add_warning msg
 exit /b 0
@@ -9754,7 +9653,7 @@ rem With the display (2.10.0) the second row's are in its directory and go
 rem with it, at the end of the line at :hand_over_to_display: the last frame
 rem is drawn from them until the user leaves.
 setlocal EnableDelayedExpansion
-for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_partial_warned temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
+for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
@@ -9773,12 +9672,10 @@ endlocal & exit /b 0
 rem Stop before anything is copied. No run record is written: an aborted run
 rem leaves nothing in the destination. Its log, if one was started, stays in
 rem TEMP and its path is shown. The reason is shown once, in a STOPPED block
-rem (:write_stopped_block), in the log too if there is one; a log stopped
-rem before its header gets the fields known so far (:write_abort_header).
+rem (:write_stopped_block), in the log too if there is one.
 rem Reached with goto alone; :end_run ends the run, and needs input_state
 rem even when the run stopped before MAIN set it.
 call :dashboard_stop
-if defined log_ready if not defined header_written call :write_abort_header
 set "abort_target=console"
 if defined log_ready set "abort_target=both"
 set "exit_code=%EXIT_CODE_FAIL%"

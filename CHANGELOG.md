@@ -45,6 +45,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   looked for before the record is sealed. One would be written unsealed, and
   the next copy or `/check` fails on it. A record file that is missing, empty
   or can't be hashed still means no run record and FAIL, now in one message.
+- The warning that a drive root holds fragments recovered by file-system
+  repairs (`FOUND.nnn`, `LOST.DIR`). They are still copied and verified.
+- The separate look for unfinished run records (`<UTC>.partial`) before the
+  copy. The history's check before the copy, where there is a history, and
+  the check after every copy still warn of them.
+- The header in the log of a run stopped before its header was written. That
+  log, kept in `%TEMP%`, still gives the reason.
 
 ## 2.10.0 - 2026-12-23
 

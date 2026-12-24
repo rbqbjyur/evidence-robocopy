@@ -145,13 +145,11 @@ times and the prompts twice, and waits are shortened.
   than 7 days or isn't known, or its status can't be read; the offset from
   UTC that Windows is running with and the registry's differ, or one can't
   be read (both are named, with the one used); the destination is FAT32/FAT;
-  a copy pass doesn't write unbuffered; a drive root holds fragments
-  recovered by file-system repairs (`FOUND.nnn`, `LOST.DIR`; copied as
-  contents); the source has no history, so the copy isn't checked against an
-  earlier record; run records the Run records check will fail; a newer
-  script than the previous run's; the set was moved or copied by other
-  means; the source set's evidence directory is a junction, a symbolic link
-  or a mounted volume; whether the destination is inside raw evidence under
+  a copy pass doesn't write unbuffered; the source has no history, so the
+  copy isn't checked against an earlier record; run records the Run records
+  check will fail; a newer script than the previous run's; the set was moved
+  or copied by other means; the source set's evidence directory is a junction,
+  a symbolic link or a mounted volume; whether the destination is inside raw evidence under
   another path couldn't be fully checked; the console couldn't be switched
   to UTF-8. Links in the source that weren't copied are found after the
   copy, so they are listed with the summary's warnings.
@@ -776,8 +774,6 @@ each documented beside it, so most changes are a new row rather than code:
 - `DRIVE_ROOT_HOUSEKEEPING_DIRS`, `DRIVE_ROOT_HOUSEKEEPING_FILES`:
   housekeeping skipped at a drive root, one row per origin (Windows, macOS,
   Linux).
-- `DRIVE_ROOT_RECOVERED_DIRS`: drive-root directories that raise the
-  recovered-fragments warning.
 - `IGNORED_CUSTODY_FILES`: names ignored beside the evidence and in the
   records directory.
 - `COPY_PASSES`, `PASS_<id>_*`: the robocopy passes (size split, threads,
