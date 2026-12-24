@@ -213,7 +213,7 @@ times and the prompts twice, and waits are shortened.
   without `curl.exe`, the run goes on with a warning that it couldn't
   check; `/no-update-check` makes no request at all. `/update` downloads the
   latest release and its `evidence-robocopy.bat.sha256`, checks the
-  download's SHA-256 against it and its version line, replaces this file
+  download's SHA-256 against it, replaces this file
   and starts the updated script with the mode and options this run was
   given (none: a forensic copy); nothing is recorded (records are for the
   evidence). A file that can't be replaced
@@ -335,10 +335,11 @@ instead of the live display; `NO_COLOR=1` turns colour off. Neither changes
 what is recorded, except how the progress was shown (in the log).
 
 At its end a run waits: the display for `q` or Ctrl+C, the plain output for
-Ctrl+C or the window to be closed (not when it was started from an open
-Command Prompt, or with redirected input). Give `/nopause` when another
-program starts the script or captures its output: PowerShell can't be told
-from a double-click, so the run would wait there unseen.
+Ctrl+C or the window to be closed (not with redirected input, nor when it
+was started from an open Command Prompt, unless `/update` has just replaced
+the script). Give `/nopause` when another program starts the script or
+captures its output: PowerShell can't be told from a double-click, so the
+run would wait there unseen.
 
 Ctrl+C, then Y at cmd's question ("Terminate batch job (Y/N)?"), stops a run.
 During a copy cmd asks only once robocopy has ended, which can take some
@@ -782,9 +783,8 @@ each documented beside it, so most changes are a new row rather than code:
 - `SLEEP_SETTINGS`: power settings read for the sleep advice.
 - `CONTAINER_ATTRIBUTES`: attributes cleared from the destination evidence
   directory.
-- `UTC_METHODS`, `ELEVATION_CHECKS`, `FILESYSTEM_METHODS`: ordered
-  fallbacks; each name is a helper (`:utc_from_<name>`,
-  `:elevation_check_<name>`, `:filesystem_from_<name>`).
+- `UTC_METHODS`, `ELEVATION_CHECKS`: ordered fallbacks; each name is a
+  helper (`:utc_from_<name>`, `:elevation_check_<name>`).
 
 The record layout, names and history columns are part of the 2.x contract:
 later 2.x versions read every earlier 2.x record and only add information

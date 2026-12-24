@@ -399,7 +399,7 @@ rem                                stops before anything is written when it
 rem                                is missing; 0: the check that uses it
 rem                                reports it absent or falls back, as it
 rem                                did when the program failed
-set "SYSTEM_TOOLS=robocopy certutil findstr find sort fc more mode attrib chcp ping reg tasklist whoami hostname sc fsutil chkntfs w32tm powercfg curl wmic net timeout choice"
+set "SYSTEM_TOOLS=robocopy certutil findstr find sort fc more mode attrib chcp ping reg tasklist whoami hostname sc fsutil w32tm powercfg curl wmic net timeout choice"
 set "SYSTEM_TOOL_robocopy_FILE=System32\robocopy.exe"
 set "SYSTEM_TOOL_robocopy_REQUIRED=1"
 set "SYSTEM_TOOL_certutil_FILE=System32\certutil.exe"
@@ -434,8 +434,6 @@ set "SYSTEM_TOOL_sc_FILE=System32\sc.exe"
 set "SYSTEM_TOOL_sc_REQUIRED=0"
 set "SYSTEM_TOOL_fsutil_FILE=System32\fsutil.exe"
 set "SYSTEM_TOOL_fsutil_REQUIRED=0"
-set "SYSTEM_TOOL_chkntfs_FILE=System32\chkntfs.exe"
-set "SYSTEM_TOOL_chkntfs_REQUIRED=0"
 set "SYSTEM_TOOL_w32tm_FILE=System32\w32tm.exe"
 set "SYSTEM_TOOL_w32tm_REQUIRED=0"
 set "SYSTEM_TOOL_powercfg_FILE=System32\powercfg.exe"
@@ -474,11 +472,9 @@ rem Never: depending on the Windows version, Settings stores "Never" as 0 or
 rem as a huge sentinel (seen: about 0x7FFFFFFF). No copy runs for a year.
 set "SLEEP_NEVER_ABOVE_SECONDS=31536000"
 
-rem File systems recognised in fsutil / chkntfs output (matched as whole words,
-rem so it works in any display language), and the ways to read a volume's
-rem file system, tried in order (each is a :filesystem_from_<name> helper).
+rem File systems recognised in fsutil's output (matched as whole words, so it
+rem works in any display language).
 set "KNOWN_FILESYSTEMS=NTFS ReFS exFAT FAT32 FAT UDF CDFS"
-set "FILESYSTEM_METHODS=fsutil chkntfs"
 
 rem Destination file systems that get a warning
 rem (FILESYSTEM_WARNING_<name>=reason).
@@ -819,11 +815,6 @@ rem background, its answer read before the header (:check_environment).
 if defined argument_no_update_check (call :skip_latest_release_check) else if defined update_requested (call :check_latest_release) else call :start_latest_release_check
 if defined update_requested call :prepare_update
 if defined update_ready call :compose_update_arguments
-rem The updated script is started with /c on its cmd's command line, as a
-rem double-click is, so it can't see that it runs in an open Command Prompt
-rem and needs no wait at its end: it is told (:is_open_command_prompt).
-set "started_at_prompt="
-if defined update_ready call :is_open_command_prompt && set "started_at_prompt=1"
 rem /update, once :prepare_update has checked the download (update_ready): the
 rem replacement and the start of the new file, here in MAIN and inside one
 rem parenthesised block, which cmd parses whole before the copy runs. After
@@ -865,7 +856,6 @@ if defined update_ready (
     rd "%update_dir%" >nul 2>&1
     if not "%original_code_page%"=="unknown" "%tool_chcp%" %original_code_page% >nul 2>&1 <nul
     endlocal & setlocal DisableDelayedExpansion & set "update_script_path=%script_path%" & set update_arguments=%update_arguments%
-    set "evidence_robocopy_started_at_prompt=%started_at_prompt%"
     setlocal EnableDelayedExpansion
     if defined update_arguments (
         "%ComSpec%" /d /v:off /c ""%%update_script_path%%" %%update_arguments%%"
@@ -1832,12 +1822,11 @@ rem with this script. Nothing of it reaches a record (records are for the
 rem evidence). The release's script and its SHA-256 file
 rem (UPDATE_HASH_ASSET_NAME, published with every release from 2.4.0 on)
 rem are downloaded into a directory of their own in TEMP; the download
-rem replaces this file only when its SHA-256 is the published one and its
-rem version line reads the release's version. The replacement and the
-rem start of the new file are MAIN's (see there, "update_ready"): this
-rem helper only prepares and checks. The hashing and reading helpers write
-rem their working files under the run's temporary names, which :init_run
-rem sets later: for this step they go into the update directory.
+rem replaces this file only when its SHA-256 is the published one. The
+rem replacement and the start of the new file are MAIN's (see there,
+rem "update_ready"): this helper only prepares and checks. :get_sha256
+rem writes its working file under one of the run's temporary names, which
+rem :init_run sets later: for this step it goes into the update directory.
 set "update_ready="
 rem The section opens as every section does, less its empty line: the
 rem elevation notice and the update check's [WARN] before it each end with
@@ -1872,8 +1861,6 @@ call :is_directory update_dir || (
     goto update_failed
 )
 set "temp_certutil_output=%update_dir%\certutil.tmp"
-set "temp_custody_copy=%update_dir%\custody_copy.tmp"
-set "temp_record_match=%update_dir%\record_match.tmp"
 set "msg=Latest release: %latest_release_version% (this script is %TOOL_VERSION%). Downloading it from %UPDATE_DOWNLOAD_URL%/%latest_release_tag%/ ..."
 call :show msg
 "%tool_curl%" -s -S -L -f -o "%update_download_path%" --connect-timeout %UPDATE_CHECK_MAX_SECONDS% --max-time %UPDATE_DOWNLOAD_MAX_SECONDS% "%UPDATE_DOWNLOAD_URL%/%latest_release_tag%/%UPDATE_ASSET_NAME%" 2>nul
@@ -1903,13 +1890,7 @@ if /i not "%update_download_sha256%"=="%update_published_sha256%" (
     set "update_problem=the download's SHA-256 (%update_download_sha256%) isn't the published one (%update_published_sha256%)"
     goto update_failed
 )
-set "update_download_version="
-call :read_script_version update_download_path update_download_version
-if not "%update_download_version%"=="%latest_release_version%" (
-    set "update_problem=the download's version line reads %update_download_version%, not %latest_release_version%"
-    goto update_failed
-)
-set "msg=Downloaded and checked: its SHA-256 is the published one (%update_published_sha256%) and its version line reads %latest_release_version%."
+set "msg=Downloaded and checked: its SHA-256 is the published one (%update_published_sha256%)."
 call :show msg
 set "msg=Replacing %script_path% and starting the updated script with this run's mode and options; its output follows."
 call :show msg
@@ -5114,16 +5095,16 @@ exit /b 0
 
 :describe_volume  drive  outVar  filesystemOutVar  serialOutVar  labelAndFilesystemOutVar  networkRemoteOutVar
 rem Describe the volume of a drive ("C:") for the log: VOL's label line and
-rem serial number (no admin needed), and the file system from
-rem FILESYSTEM_METHODS. A network path (drive "\\") gets "n/a". Sets
+rem serial number (no admin needed), and the file system from fsutil
+rem (:filesystem_from_fsutil). A network path (drive "\\") gets "n/a". Sets
 rem filesystemOutVar to the file system name, or clears it if unknown,
 rem serialOutVar to the volume serial ("n/a" for a network path, "unknown"
 rem if it can't be read), and labelAndFilesystemOutVar to the description
 rem without the serial (the history has the serial in a column of its own).
 rem A drive letter mapped to a share (2.9.0, round 15.8) is a network
-rem drive: its file system can't be read (fsutil is refused even elevated,
-rem chkntfs refuses network drives), so the methods aren't tried, the
-rem description reads "network drive", the log's names the share, and
+rem drive: its file system can't be read (fsutil is refused even elevated),
+rem so it isn't tried, the description reads "network drive", the log's
+rem names the share, and
 rem networkRemoteOutVar gets the share's path (\\server\share): empty for
 rem a local drive and for a UNC path, which is the share.
 setlocal DisableDelayedExpansion
@@ -5146,7 +5127,7 @@ for /f "skip=1 tokens=*" %%L in ('vol %drive% 2^>nul') do for %%T in (%%L) do se
 if not defined volume_label_line set "volume_label_line=%drive% (label unknown)"
 if "%volume_label_line:~-1%"=="." set "volume_label_line=%volume_label_line:~0,-1%"
 set "filesystem_found="
-if not defined network_remote for %%M in (%FILESYSTEM_METHODS%) do if not defined filesystem_found call :filesystem_from_%%M %drive%
+if not defined network_remote call :filesystem_from_fsutil %drive%
 set "filesystem_text=%filesystem_found%"
 if not defined filesystem_found set "filesystem_text=file system unknown"
 set "header_filesystem_text=%filesystem_text%"
@@ -5160,15 +5141,6 @@ rem Caller's scope (:describe_volume): set filesystem_found from
 rem "fsutil fsinfo volumeinfo" (may need admin).
 if defined tool_fsutil for /f "delims=" %%L in ('2^>nul ^<nul "%tool_fsutil%" fsinfo volumeinfo %~1') do for %%T in (%%L) do for %%F in (%KNOWN_FILESYSTEMS%) do (
     if not defined filesystem_found if /i "%%~T"=="%%F" set "filesystem_found=%%F"
-)
-exit /b 0
-
-:filesystem_from_chkntfs  drive
-rem Caller's scope (:describe_volume): set filesystem_found from chkntfs
-rem ("... file system is NTFS.").
-if defined tool_chkntfs for /f "delims=" %%L in ('2^>nul "%tool_chkntfs%" %~1') do for %%T in (%%L) do for %%F in (%KNOWN_FILESYSTEMS%) do (
-    if not defined filesystem_found if /i "%%~T"=="%%F" set "filesystem_found=%%F"
-    if not defined filesystem_found if /i "%%~T"=="%%F." set "filesystem_found=%%F"
 )
 exit /b 0
 
@@ -5189,13 +5161,12 @@ endlocal & set "%~2=%mapping_remote%"
 exit /b 0
 
 :warn_unknown_filesystem  side  drive
-rem No method in FILESYSTEM_METHODS could read the side's file system (not
-rem elevated, fsutil and chkntfs can't read the system volume; test round
-rem 8). Times are then compared exactly unless the other side needs /fft, so
-rem a FAT or exFAT volume could fail the metadata check: the warning says why
-rem in advance. The verdict is unaffected.
+rem fsutil couldn't read the side's file system (not elevated, it can't read
+rem the system volume; test round 8). Times are then compared exactly unless
+rem the other side needs /fft, so a FAT or exFAT volume could fail the metadata
+rem check: the warning says why in advance. The verdict is unaffected.
 set "msg=The %~1 volume's file system (%~2) couldn't be read"
-if not defined is_elevated set "msg=%msg% (not elevated: fsutil and chkntfs can't read some volumes, such as the system volume)"
+if not defined is_elevated set "msg=%msg% (not elevated: fsutil can't read some volumes, such as the system volume)"
 set "msg=%msg%: if it is FAT or exFAT, last-modified times compared exactly can differ by up to 2 s and fail the metadata check."
 call :add_warning msg
 set "filesystem_warned_%~1=1"
@@ -9420,7 +9391,8 @@ exit /b 0
 
 :is_open_command_prompt
 rem Exit 0 if the cmd running this file has no /c on its command line, or
-rem if /update started this file from one that hasn't (MAIN).
+rem if the instance that handed the run on had none
+rem (:hand_over_to_display).
 if defined evidence_robocopy_started_at_prompt exit /b 0
 setlocal EnableDelayedExpansion
 set "cmd_start_line=!cmdcmdline!"
