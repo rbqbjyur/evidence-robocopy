@@ -3534,7 +3534,6 @@ set "staged_hash_csv_source=%staged_records_dir%\%record_file_stem%_hashes_sourc
 set "staged_hash_csv_destination=%staged_records_dir%\%record_file_stem%_hashes_destination.csv"
 set "staged_hash_csv_custody=%staged_records_dir%\%record_file_stem%_hashes_custody.csv"
 set "staged_history_path=%staged_records_dir%\%record_file_stem%_history.csv"
-set "staged_outside_history_path=%staged_records_dir%\%record_file_stem%_runs_outside_history.csv"
 set "staged_seal_path=%staged_records_dir%\%seal_file_name%"
 set "staged_root_history_path=%staged_root_dir%\%HISTORY_FILE_NAME%"
 if "%run_kind%"=="copy" call :make_destination_set_directory || exit /b 1
@@ -3638,8 +3637,6 @@ set "temp_housekeeping_destination=%temp_path_prefix%_housekeeping_destination.t
 set "temp_history_runs=%temp_path_prefix%_history_runs.tmp"
 set "temp_history_lines=%temp_path_prefix%_history_lines.tmp"
 set "temp_history_filled=%temp_path_prefix%_history_filled.tmp"
-set "temp_outside_history=%temp_path_prefix%_outside_history.tmp"
-set "temp_predating_records=%temp_path_prefix%_predating_records.tmp"
 set "temp_sealed_history_source=%temp_path_prefix%_sealed_history_source.tmp"
 set "temp_sealed_history_destination=%temp_path_prefix%_sealed_history_destination.tmp"
 set "temp_count=%temp_path_prefix%_count.tmp"
@@ -3756,9 +3753,9 @@ rem Caller's scope (:read_history). On a rerun or update the source's history
 rem may be unusable (missing, or matching no run records) while the
 rem destination set's history matches its own run records. Then this run
 rem continues the destination's history and reports the source's problem as
-rem a Run records failure, instead of restarting the history and listing the
-rem destination's good run records as outside it (owner, 2026-10-16, after
-rem the review). Exit 0 if that applies, with the history base set.
+rem a Run records failure, instead of starting the history again, which would
+rem leave the destination's good run records outside it (owner, 2026-10-16,
+rem after the review). Exit 0 if that applies, with the history base set.
 if not "%source_history_origin%"=="missing" if not "%source_history_origin%"=="unverified" exit /b 1
 if not "%destination_history_origin%"=="beside" if not "%destination_history_origin%"=="sealed" exit /b 1
 set "history_base_missing="
@@ -3805,7 +3802,7 @@ rem                              sealed history, which does, is used),
 rem                              unverified (neither matches: continued from
 rem                              the history beside the evidence as found) or
 rem                              missing (run records but no usable history:
-rem                              the history restarts)
+rem                              the history starts again)
 rem   <side>_history_problem     why the history beside the evidence wasn't
 rem                              used (origins sealed, unverified, missing)
 rem   <side>_history_sealed_run  the run whose sealed history is used (sealed)
@@ -4217,9 +4214,8 @@ exit /b 0
 rem Before the copy, warn up front about run records that will fail the Run
 rem records check after it: no history beside the evidence although there
 rem are run records, runs the history lists without a run record, and run
-rem records the history doesn't list (other than those a history restart
-rem listed). A history beside the evidence that was set aside
-rem (:resolve_set_history) is warned about here too.
+rem records the history doesn't list. A history beside the evidence that was
+rem set aside (:resolve_set_history) is warned about here too.
 call :report_history_set_aside source before
 call :report_history_set_aside destination before
 rem Not when the records directory couldn't be listed: that warning (above,
@@ -6557,7 +6553,7 @@ exit /b 0
 
 :check_history_against_records  mode  historyVar  recordsRootVar
 rem The one history checker (README, "History and run records"): a history
-rem (none when the history restarts) against the records directory of the
+rem (none when it starts again) against the records directory of the
 rem set that holds it. Caller's scope (working names history_check_*);
 rem the caller's delayed expansion is off. mode:
 rem   quiet  before the copy, choosing which history to continue: rows,
@@ -6573,12 +6569,9 @@ rem What is checked: every row names a run record (YYYYMMDDTHHMMSSZ) that
 rem exists, whose seal has the row's Seal SHA-256 and whose own sealed
 rem history is the history up to that row; every run record matches its seal
 rem (warn, fail); no file lies loose in the records directory (warn, fail);
-rem every directory there is a run the history lists, a leftover
-rem <run>.partial (a warning), or a run record a history restart listed as
-rem outside its history (a warning while its seal still has the SHA-256
-rem listed for it). With no history (a restart), every run record found is
-rem checked against its seal and, after the copy, listed as outside the new
-rem history.
+rem every directory there is a run the history lists or a leftover
+rem <run>.partial (a warning). With no history, every run record found is
+rem outside it: a problem each.
 set "history_check_mode=%~1"
 call :copy_variable %~2 history_check_history
 call :copy_variable %~3 history_check_records_root
@@ -6594,8 +6587,6 @@ if "%history_check_mode%"=="fail" set "history_check_side=destination"
 set "history_check_problem="
 set "history_check_rows=0"
 type nul >"%temp_history_runs%"
-type nul >"%temp_outside_history%"
-type nul >"%temp_predating_records%"
 set "history_check_history_unreadable="
 if defined history_check_history (call :copy_for_reading history_check_history temp_custody_copy || set "history_check_history_unreadable=1")
 if defined history_check_history_unreadable (
@@ -6627,7 +6618,6 @@ for /f "usebackq eol=/ delims=" %%R in ("%temp_directory_listing%") do (
     call :check_record_directory_listed
 )
 :check_history_against_records_no_directory
-if not "%history_check_mode%"=="quiet" call :report_predating_records
 if defined history_check_problem exit /b 1
 exit /b 0
 :check_history_against_records_unlistable
@@ -6668,22 +6658,6 @@ call :history_finding %~1
 if "%history_check_mode%"=="fail" set /a "run_record_problem_count+=1"
 exit /b 0
 
-:report_predating_records
-rem One warning for all run records that predate a restarted history and
-rem whose seal files still have the SHA-256 listed for them (owner,
-rem 2026-10-16: one line per copy, not one per record).
-setlocal EnableDelayedExpansion
-set "predating_count=0"
-set "predating_names="
-for /f "usebackq delims=" %%P in ("!temp_predating_records!") do (
-    set /a "predating_count+=1"
-    set "predating_names=!predating_names!, %%P"
-)
-if !predating_count! equ 0 (endlocal & exit /b 0)
-set "msg=Run records: !predating_count! run record(s) predate the history (listed as outside it when it was restarted): !predating_names:~2!. Each one's seal file still has the SHA-256 listed for it; its files are checked against that seal separately."
-call :add_warning msg
-endlocal & set "run_records_warned=1" & exit /b 0
-
 :check_history_row
 rem Caller's scope (:check_history_against_records): one row of the history,
 rem in history_row_line (line history_line_number of the file). Its run
@@ -6710,8 +6684,6 @@ call :is_directory row_run_dir || (
     exit /b 0
 )
 if not "%history_check_mode%"=="quiet" call :check_run_record row_run row_run_dir
-set "finding=Run records: run %row_run%'s list of the run records outside the history (%RECORD_FILE_PREFIX%%row_run%_runs_outside_history.csv) couldn't be read."
-call :collect_outside_history row_run_dir row_run || call :history_problem finding
 set "row_seal_path=%row_run_dir%\%RECORD_FILE_PREFIX%%row_run%.sha256"
 set "row_seal_sha256="
 if exist "%row_seal_path%" call :get_sha256 row_seal_path row_seal_sha256
@@ -6745,11 +6717,10 @@ exit /b 0
 :check_record_directory_listed
 rem Caller's scope (:check_history_against_records): a directory in the
 rem records directory, in record_directory_name. A leftover <run>.partial is a
-rem warning. Any other directory must be a run the history lists, or a run
-rem record a history restart listed as outside the history it restarted (a
-rem warning, if it still matches the seal SHA-256 listed for it). With no
-rem history (this run restarts it), each run record found is checked against
-rem its own seal and, after the copy, listed (:list_run_outside_history).
+rem warning. Any other directory must be a run the history lists: with no
+rem history (this run starts it again) none is, now or in any later copy
+rem (2.11.0). A run record outside the history is checked against its seal
+rem too.
 rem A directory whose name isn't a run's UTC time is no run record: a
 rem problem before and after the copy, never checked or listed as one; in
 rem quiet mode left out, as it says nothing of whether the history and
@@ -6758,8 +6729,7 @@ call :is_partial_run_directory record_directory_name && goto check_record_direct
 call :is_run_directory_name record_directory_name || goto check_record_directory_listed_not_run
 "%tool_findstr%" /x /l /c:"%record_directory_name%" "%temp_history_runs%" >nul 2>&1 && exit /b 0
 set "record_directory_dir=%history_check_records_root%\%record_directory_name%"
-if not defined history_check_history goto check_record_directory_listed_restart
-call :find_outside_history && goto check_record_directory_listed_outside
+if not "%history_check_mode%"=="quiet" call :check_run_record record_directory_name record_directory_dir
 set "finding=Run records: %record_directory_name% in the records directory is not in the history."
 call :history_problem finding
 exit /b 0
@@ -6767,11 +6737,6 @@ exit /b 0
 if "%history_check_mode%"=="quiet" exit /b 0
 set "finding=Run records: %record_directory_name% in the records directory isn't a run record (its name isn't a run's UTC time), so nothing in the history accounts for it."
 call :history_problem finding
-exit /b 0
-:check_record_directory_listed_restart
-if "%history_check_mode%"=="quiet" exit /b 0
-call :check_run_record record_directory_name record_directory_dir
-if "%history_check_mode%"=="fail" call :list_run_outside_history
 exit /b 0
 :check_record_directory_listed_partial
 rem A leftover .partial: one warning (:add_warning lists it once, though
@@ -6784,92 +6749,6 @@ set "tagged_msg=[WARN] %msg%"
 if "%history_check_mode%"=="fail" call :show_and_log tagged_msg
 call :add_warning msg
 exit /b 0
-:check_record_directory_listed_outside
-if "%history_check_mode%"=="quiet" exit /b 0
-call :check_run_record record_directory_name record_directory_dir
-set "record_directory_seal=%record_directory_dir%\%RECORD_FILE_PREFIX%%record_directory_name%.sha256"
-set "record_directory_seal_sha256="
-if exist "%record_directory_seal%" call :get_sha256 record_directory_seal record_directory_seal_sha256
-rem A seal there that can't be hashed, or one the restart couldn't hash
-rem ("unknown", 2.9.2), can't be compared: a problem, named as such.
-if exist "%record_directory_seal%" if not defined record_directory_seal_sha256 (
-    set "finding=Run records: %record_directory_name%, listed by run %outside_listed_by% as outside the history it restarted, has a seal that couldn't be read (access denied, or the device isn't readable), so it can't be compared with the SHA-256 listed for it."
-    call :history_problem finding
-    exit /b 0
-)
-if /i "%outside_seal_sha256%"=="unknown" (
-    set "finding=Run records: %record_directory_name%, listed by run %outside_listed_by% as outside the history it restarted, had a seal that run couldn't read, so it can't be shown unchanged since."
-    call :history_problem finding
-    exit /b 0
-)
-rem Listed with no seal ("none") and still without one: unchanged since the
-rem restart; the missing seal itself is a failure of :check_run_record.
-if "%outside_seal_sha256%"=="none" if not defined record_directory_seal_sha256 (
-    set "msg=Run records: %record_directory_name% predates the history: run %outside_listed_by% found it outside the history it restarted, without a seal, and it still has none."
-    call :add_warning msg
-    set "run_records_warned=1"
-    exit /b 0
-)
-set "finding=Run records: %record_directory_name%, listed by run %outside_listed_by% as outside the history it restarted, has changed since: its seal's SHA-256 isn't the one listed."
-if /i not "%record_directory_seal_sha256%"=="%outside_seal_sha256%" (
-    call :history_problem finding
-    exit /b 0
-)
-rem Listed for one warning after all run records are checked
-rem (:report_predating_records), not one warning each.
-call :append_line_to_file record_directory_name temp_predating_records
-exit /b 0
-
-:list_run_outside_history
-rem Caller's scope (:check_record_directory_listed, history restart): add the
-rem run record in record_directory_name, with its seal's SHA-256, to this
-rem run's sealed list of run records outside the restarted history
-rem (<stem>_runs_outside_history.csv), so later copies can tell them apart
-rem from run records added since. The seal cell is "none" when there is
-rem no seal, and "unknown" when there is one that couldn't be hashed
-rem (2.9.2; it was "none", which says there was no seal).
-set "record_directory_seal=%record_directory_dir%\%RECORD_FILE_PREFIX%%record_directory_name%.sha256"
-set "record_directory_seal_sha256="
-if exist "%record_directory_seal%" call :get_sha256 record_directory_seal record_directory_seal_sha256
-if not defined record_directory_seal_sha256 if exist "%record_directory_seal%" set "record_directory_seal_sha256=unknown"
-if not defined record_directory_seal_sha256 set "record_directory_seal_sha256=none"
-if not exist "%staged_outside_history_path%" >"%staged_outside_history_path%" echo "Run record","Seal SHA-256"
->>"%staged_outside_history_path%" echo "%record_directory_name%","%record_directory_seal_sha256%"
-exit /b 0
-
-:collect_outside_history  runDirVar  runVar
-rem If this run record holds a history restart's list of run records outside
-rem the history (<stem>_runs_outside_history.csv), add its rows to
-rem temp_outside_history as "run*seal SHA-256*listing run" lines. The list
-rem is read from its copy in TEMP (:copy_for_reading, 2.9.1): exit 1 when
-rem it is there but can't be read, for the caller to report; never an
-rem empty list.
-setlocal EnableDelayedExpansion
-set "list_file=!%~1!\!RECORD_FILE_PREFIX!!%~2!_runs_outside_history.csv"
-if not exist "!list_file!" (endlocal & exit /b 0)
-call :copy_for_reading list_file temp_custody_copy || (endlocal & exit /b 1)
-for /f "usebackq skip=1 delims=" %%L in ("!temp_custody_copy!") do (
-    set "line=%%L"
-    set "line=!line:","=*!"
-    set "line=!line:"=!"
-    >>"!temp_outside_history!" echo(!line!*!%~2!
-)
-endlocal & exit /b 0
-
-:find_outside_history
-rem Caller's scope (IN record_directory_name). If a history restart listed this
-rem run record as outside its history, set outside_seal_sha256 and
-rem outside_listed_by and exit 0; otherwise exit 1.
-set "outside_seal_sha256="
-set "outside_listed_by="
-if not exist "%temp_outside_history%" exit /b 1
-"%tool_findstr%" /b /l /c:"%record_directory_name%*" "%temp_outside_history%" >"%temp_record_match%" 2>nul
-for /f "usebackq tokens=1-3 delims=*" %%A in ("%temp_record_match%") do if not defined outside_listed_by (
-    set "outside_seal_sha256=%%B"
-    set "outside_listed_by=%%C"
-)
-if defined outside_listed_by exit /b 0
-exit /b 1
 
 :check_run_record  runVar  runDirVar
 rem One run record: its seal, every file the seal lists, and every file in
@@ -7617,8 +7496,7 @@ rem change to the record can be detected. A script copy isn't listed: the
 rem sealed log records the script's SHA-256, which the copy was checked
 rem against. Every file the run must have written is sealed: the source's
 rem hash CSV only where this run wrote the reference record, the relocation
-rem record only for a relocation, the list of run records outside the
-rem history only when it was written. Sets run_seal_sha256, and
+rem record only for a relocation. Sets run_seal_sha256, and
 rem seal_incomplete=1 if one of them is missing, empty or couldn't be
 rem hashed, or the seal itself couldn't be, or (2.8.2, :write_history) the
 rem history continued wasn't copied unchanged, or (2.11.0) the seal file
@@ -7637,11 +7515,10 @@ setlocal EnableDelayedExpansion
 set "sealed_count=0"
 set "seal_expected_count=0"
 set "seal_expected_size=0"
-for %%F in (log_staged_path staged_hash_csv_source staged_hash_csv_destination staged_hash_csv_custody staged_history_path staged_outside_history_path staged_relocation_path) do (
+for %%F in (log_staged_path staged_hash_csv_source staged_hash_csv_destination staged_hash_csv_custody staged_history_path staged_relocation_path) do (
     set "record_path=!%%F!"
     set "record_expected=1"
     if "%%F"=="staged_hash_csv_source" if defined reference_run set "record_expected="
-    if "%%F"=="staged_outside_history_path" if not exist "!record_path!" set "record_expected="
     if "%%F"=="staged_relocation_path" if not "!run_kind!"=="relocate" set "record_expected="
     if defined record_expected (
         set /a "seal_expected_count+=1"
@@ -9506,7 +9383,7 @@ rem With the display (2.10.0) the second row's are in its directory and go
 rem with it, at the end of the line at :hand_over_to_display: the last frame
 rem is drawn from them until the user leaves.
 setlocal EnableDelayedExpansion
-for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_outside_history temp_predating_records temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
+for %%T in (temp_file_list temp_metadata_list temp_custody_copy temp_custody_copy_second temp_robocopy_unicode_output temp_robocopy_summary temp_robocopy_summary_tail temp_free_space temp_certutil_output temp_hash_rows_source temp_hash_rows_destination temp_hash_rows_custody temp_custody_list temp_compare_lines temp_compare_lines_sorted temp_warnings temp_clock_status temp_housekeeping_source temp_housekeeping_destination temp_history_runs temp_history_lines temp_history_filled temp_sealed_history_source temp_sealed_history_destination temp_count temp_copy_pass_listing temp_record_files_listing temp_history_numbered temp_history_numbered_second temp_record_match temp_robocopy_numbered temp_link_listing plain_hash_csv_source plain_hash_csv_destination) do (
     if defined %%T if exist "!%%T!" del /f /q "!%%T!" >nul 2>&1
 )
 if not defined display_directory for %%T in (temp_update_check temp_update_check_done temp_typed_answer temp_summary_warnings temp_summary_failures temp_dashboard_pass temp_dashboard_lock temp_dashboard_helper_done temp_dashboard_lists temp_dashboard_count temp_dashboard_copy_frame temp_dashboard_list_tail temp_dashboard_copy_tail temp_dashboard_started_lines temp_dashboard_error_lines temp_dashboard_size temp_dashboard_environment temp_dashboard_header_sections temp_dashboard_header_sections_raw temp_dashboard_result temp_dashboard_closing temp_dashboard_closing_raw temp_directory_listing temp_directory_probe temp_directory_probe_count temp_directory_probe_tail temp_summary_warnings_wrapped temp_summary_failures_wrapped) do (
