@@ -134,8 +134,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the destination's.
 - The message for a run's sealed history that doesn't fit the history a copy
   continues also covers one that couldn't be read. The verdict is the same.
+- The help (`/?`) describes the start page. Which destinations are refused,
+  and how the live display is laid out, are now a few lines each: a refusal
+  gives its reason, and the README has the rest.
 
 ### Removed
+- The menard art at the top of the live display while the run works and with
+  its result. It took rows the lists weren't filling, so the screen shifted
+  when a warning needed them. The start page has it in a window of 35 rows or
+  more.
 - A file whose path is too long for cmd and its tools (over about 4,000
   characters) is no longer named in the log and the summary. The run still
   fails: the files listed are counted against those hashed, and the hash

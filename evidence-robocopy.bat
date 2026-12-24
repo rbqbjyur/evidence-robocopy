@@ -624,9 +624,6 @@ rem                                  room (shared, one above the other; each,
 rem                                  side by side)
 rem   DASHBOARD_LIST_ROWS_MAX        the most rows the lists take (and the
 rem                                  most lines of each list kept for them)
-rem   DASHBOARD_BANNER_LIST_ROWS_MIN the fewest rows the lists keep when the
-rem                                  banner's art takes the rows they don't
-rem                                  fill (2.9.4; :dashboard_draw_screen)
 rem   DASHBOARD_LISTS_SIDE_BY_SIDE_MIN_COLUMNS  from this width the Failures
 rem                                  list is on the left and the Warnings
 rem                                  list on the right, each the full
@@ -682,7 +679,6 @@ set "DASHBOARD_ESTIMATE_AFTER_PERMILLE=10"
 set "DASHBOARD_BLOCK_FIXED_LINES=14"
 set "DASHBOARD_LIST_ROWS_MIN=6"
 set "DASHBOARD_LIST_ROWS_MAX=20"
-set "DASHBOARD_BANNER_LIST_ROWS_MIN=3"
 set "DASHBOARD_LISTS_SIDE_BY_SIDE_MIN_COLUMNS=160"
 set /a "DASHBOARD_MIN_WINDOW_ROWS=DASHBOARD_BLOCK_FIXED_LINES + 2 + DASHBOARD_LIST_ROWS_MIN + 2"
 set /a "DASHBOARD_MIN_WINDOW_COLUMNS=OUTPUT_WIDTH + 1"
@@ -1142,17 +1138,10 @@ echo   parent holds custody files or nothing else (D2); the directory, if it
 echo   is empty or holds only a directory with the evidence directory's name
 echo   (D3); otherwise a directory in it named after the set (D4). A set
 echo   directory holding custody files is a rerun or update (confirmed);
-echo   otherwise it must hold nothing but an empty evidence directory. Nothing
-echo   is written into another set: a directory inside one, up to 256 deep and
-echo   by whatever path, is refused. A destination that is the source's set
-echo   directory under another path (a mapped drive letter and its share, a
-echo   share under two names, a subst drive) is refused too: a probe file
-echo   created in the destination set directory is looked for through the
-echo   source's path. A copy whose destination is inside the source under
-echo   another path stops before anything is copied: a second probe file is
-echo   looked for when the source is listed. Refused too: an evidence
-echo   directory in the destination that is a junction, a symbolic link or a
-echo   mounted volume.
+echo   otherwise it must hold nothing but an empty evidence directory. Any other
+echo   directory inside a set or the source, the source's set directory under
+echo   another path, and a link or a mounted volume as the evidence directory
+echo   aren't taken: the run says why, before anything is copied.
 echo   A drive letter mapped to a share is a network share: times are
 echo   compared to 2 s, and the log header names the share.
 echo.
@@ -1220,25 +1209,19 @@ echo   it; the run's own record is not in it either way. A Windows file server
 echo   kept nothing of a /j copy in its own cache (one server tested); other
 echo   servers and NAS devices aren't known.
 echo Run as administrator to use backup mode (/b).
-echo A run takes place in a live display on the console
-echo   (Windows 10 or later, not the legacy console), drawn on the console's
-echo   second screen from the first question to the result, and laid out for
-echo   the window at each redraw: make the window larger at any time. While
-echo   the run works, the progress block (the RESULT, each
-echo   check's status or bar, the file in hand, the last failures and
-echo   warnings) always; above it, with room, the Source and Destination
-echo   columns with the History row (the set's runs, then this one), then
-echo   the environment; at the top, with rows still to spare, the %BRAND_NAME%
-echo   art. Under %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS% it shows one line asking for a
-echo   larger window. The display stands in for the console output: the
-echo   header and the summary go to the log; at the end it shows the result,
-echo   the seal's SHA-256 and the log's location until q or Ctrl+C is
-echo   pressed. The console then shows what it showed before the run. The
-echo   Source and Destination columns need a window of %HEADER_SIDE_BY_SIDE_MIN_COLUMNS% columns; a
-echo   forensic run's log always has them. The plain output (the header,
-echo   robocopy's lines, a line per hashed file, the summary) takes the
-echo   display's place with EVIDENCE_ROBOCOPY_PLAIN=1 set, and when the
-echo   input or the output is redirected.
+echo A run takes place in a live display on the console's second screen
+echo   (Windows 10 or later, not the legacy console), laid out for the window at
+echo   each redraw. It starts with one page: a box for the source, a box for the
+echo   destination (not with /check), and the warnings as they are found. Then it
+echo   shows each check's status or bar, the last failures and warnings and, with
+echo   room, the source, the destination and the environment; at the end the
+echo   result, the seal's SHA-256 and the log's location, until q or Ctrl+C is
+echo   pressed. The console then shows what it showed before the run. Under %DASHBOARD_MIN_WINDOW_COLUMNS% x %DASHBOARD_MIN_WINDOW_ROWS%
+echo   a line asks for a larger window, and a question waits for it. The header
+echo   and the summary go to the log. The plain output (the header, robocopy's
+echo   lines, a line per hashed file, the summary) takes the display's place with
+echo   EVIDENCE_ROBOCOPY_PLAIN=1 set, and when the input or the output is
+echo   redirected.
 echo Ctrl+C, then Y at cmd's question, stops a run; what is known of it is then
 echo   shown as STOPPED (not with redirected input, or while /update works).
 echo   During a copy cmd asks only once robocopy has ended, which can take
@@ -1633,8 +1616,9 @@ exit /b 0
 rem The banner's art (2.9.4; owner, 2026-11-15): the project's name as
 rem the art at the top of this file, with this version (banner_line_*,
 rem set by :init_dashboard). None with /nopause: a run started by another
-rem program, with nobody to read it. The live display shows it too, with
-rem rows to spare (:dashboard_layout).
+rem program, with nobody to read it. In the live display the first
+rem frame (:write_display_opening), the start page (:draw_start_page) and a
+rem stopped run's frame (:draw_display_frame) have it.
 if not defined argument_nopause call :write_banner_art
 echo %BRAND_NAME% %TOOL_VERSION% (%TOOL_NAME%): %BRAND_TAGLINE%
 echo.
@@ -9439,8 +9423,7 @@ set "dashboard_environment_lines=0"
 set "dashboard_header_sections_lines=0"
 rem The title names the project and version first (2.9.4; owner,
 rem 2026-11-15): seen at every size the display is drawn at (from
-rem DASHBOARD_MIN_WINDOW_COLUMNS x _ROWS), where the art needs rows to
-rem spare.
+rem DASHBOARD_MIN_WINDOW_COLUMNS x _ROWS).
 set "dashboard_title_text=%BRAND_NAME% %TOOL_VERSION% - Progress (the header and the summary are in the log)"
 set "display_heading=%BRAND_NAME% %TOOL_VERSION% (%TOOL_NAME%): %BRAND_TAGLINE%"
 set "display_tip=Ctrl+C stops the run. A click in this window can pause it until Esc or Enter."
@@ -9847,9 +9830,8 @@ exit /b 0
 
 :dashboard_draw_screen
 rem (:dashboard_redraw) The screen's lines, written from the top left: the
-rem banner's art (:show_banner), the environment cells and the header's
-rem Source and Destination sections when the layout shows them (the art
-rem from banner_line_*, the others typed from their files), then the progress
+rem environment cells and the header's Source and Destination sections when
+rem the layout shows them (typed from their files), then the progress
 rem block: a rule, the title, the stage rows with their detail lines, a
 rem blank line, the Failures and Warnings lists (:dashboard_draw_lists), a
 rem rule; then the rest of the screen erased. Every line erased and
@@ -9879,28 +9861,6 @@ if defined dashboard_small_text (
     echo(!dashboard_small_text!
     goto dashboard_draw_screen_end
 )
-rem The banner's art (2.9.4; owner, 2026-11-15) in the rows the lists
-rem don't fill now: they keep the rows their lines need (side by side the
-rem longer list's, one above the other both; at most the rows they have),
-rem at least DASHBOARD_BANNER_LIST_ROWS_MIN, and the art takes the rest
-rem with the rows spare beyond them (dashboard_rows_spare) when that makes
-rem its dashboard_banner_rows; it goes again once the lists need the rows.
-rem Decided here, where the counts have just been read; dashboard_list_rows
-rem changes for this frame alone (this scope).
-set "dashboard_show_banner="
-set /a "dashboard_banner_failures=dashboard_list_FC, dashboard_banner_warnings=dashboard_list_WC"
-if !dashboard_banner_failures! gtr %DASHBOARD_LIST_ROWS_MAX% set "dashboard_banner_failures=%DASHBOARD_LIST_ROWS_MAX%"
-if !dashboard_banner_warnings! gtr %DASHBOARD_LIST_ROWS_MAX% set "dashboard_banner_warnings=%DASHBOARD_LIST_ROWS_MAX%"
-set /a "dashboard_banner_list_need=dashboard_banner_failures + dashboard_banner_warnings"
-if defined dashboard_lists_side_by_side set /a "dashboard_banner_list_need=dashboard_banner_failures"
-if defined dashboard_lists_side_by_side if !dashboard_banner_warnings! gtr !dashboard_banner_failures! set /a "dashboard_banner_list_need=dashboard_banner_warnings"
-if !dashboard_banner_list_need! lss %DASHBOARD_BANNER_LIST_ROWS_MIN% set "dashboard_banner_list_need=%DASHBOARD_BANNER_LIST_ROWS_MIN%"
-if !dashboard_banner_list_need! gtr !dashboard_list_rows! set "dashboard_banner_list_need=!dashboard_list_rows!"
-set /a "dashboard_banner_room=dashboard_rows_spare + dashboard_list_rows - dashboard_banner_list_need"
-if defined dashboard_banner_possible if !dashboard_banner_room! geq !dashboard_banner_rows! set "dashboard_show_banner=1"
-if defined dashboard_show_banner if !dashboard_rows_spare! lss !dashboard_banner_rows! set /a "dashboard_list_rows-=dashboard_banner_rows - dashboard_rows_spare"
-if defined dashboard_show_banner for /l %%N in (1,1,%banner_line_count%) do echo(!dashboard_erase!!banner_line_%%N!
-if defined dashboard_show_banner echo(!dashboard_erase!
 if defined dashboard_show_environment type "!temp_dashboard_environment!"
 if defined dashboard_show_header_sections type "!temp_dashboard_header_sections!"
 if not defined dashboard_final_frame echo(!dashboard_erase!!dashboard_rule!
@@ -10141,11 +10101,7 @@ rem shorter at an odd width, so a row is never the window's full width:
 rem round 14) (from DASHBOARD_LISTS_SIDE_BY_SIDE_MIN_COLUMNS),
 rem dashboard_list_rows (the last frame's block and closing lines are taken
 rem off first: :dashboard_layout_result),
-rem dashboard_show_header_sections, dashboard_show_environment, and
-rem dashboard_banner_possible with dashboard_rows_spare (2.9.4: the
-rem banner's art, :show_banner, may go at the top once the environment
-rem is shown; the rows left beyond the lists' maximum;
-rem :dashboard_draw_screen decides, with the lists' counts).
+rem dashboard_show_header_sections and dashboard_show_environment.
 set "dashboard_window_rows=%console_window_rows%"
 set "dashboard_window_columns=%console_window_columns%"
 if "%dashboard_window_rows%"=="unknown" set "dashboard_window_rows=25"
@@ -10154,8 +10110,6 @@ set /a "dashboard_line_room=dashboard_window_columns - 1, dashboard_cut_length=d
 set "dashboard_small_text="
 set "dashboard_show_header_sections="
 set "dashboard_show_environment="
-set "dashboard_banner_possible="
-set "dashboard_rows_spare=0"
 set "dashboard_lists_side_by_side="
 set "dashboard_list_rows=0"
 rem The notice fits 80 columns (round 14.10: at the width it names, the
@@ -10190,10 +10144,8 @@ if defined dashboard_show_header_sections if %dashboard_rows_free% geq %dashboar
     set "dashboard_show_environment=1"
     set /a "dashboard_rows_free-=dashboard_environment_lines"
 )
-set /a "dashboard_list_rows+=dashboard_rows_free, dashboard_rows_free=0"
-if %dashboard_list_rows% gtr %DASHBOARD_LIST_ROWS_MAX% set /a "dashboard_rows_free=dashboard_list_rows - DASHBOARD_LIST_ROWS_MAX, dashboard_list_rows=DASHBOARD_LIST_ROWS_MAX"
-set "dashboard_rows_spare=%dashboard_rows_free%"
-if defined dashboard_show_environment set "dashboard_banner_possible=1"
+set /a "dashboard_list_rows+=dashboard_rows_free"
+if %dashboard_list_rows% gtr %DASHBOARD_LIST_ROWS_MAX% set "dashboard_list_rows=%DASHBOARD_LIST_ROWS_MAX%"
 exit /b 0
 
 :dashboard_layout_result

@@ -185,9 +185,7 @@ times and the prompts twice, and waits are shortened.
   window of 100 columns or more; a forensic run's log always has them) with the
   History row (the set's earlier runs, oldest first, then `current`; a run
   that didn't pass in red), and then the environment in cells across the
-  screen, and at the top the banner's art, in rows the lists aren't
-  filling (they keep the rows their lines need, at least 3, and the art
-  makes way once they need more); a value a warning is about is coloured as
+  screen; a value a warning is about is coloured as
   its tag there (the destination's FAT32 file system, a clock not
   synchronised, an older script: yellow; the elevation notice: cyan). A
   window under 80 x 24 shows one line asking for a larger one, and the
