@@ -1123,7 +1123,9 @@ echo A log is kept, every file is verified by SHA-256 against the reference
 echo   record (the set's first hash record) and by size and last-modified time,
 echo   and every earlier run record must still match its seal and the history.
 echo Each run adds its record in %RECORDS_DIR_NAME%\^<run UTC^>\ and a row
-echo   to the history. Nothing is ever written to the source.
+echo   to the history. Nothing is written to the source, unless the destination
+echo   turns out to be it or inside it: then an empty probe file, and the set
+echo   directory if the run made it, have been there (the run says so).
 echo.
 echo Source: Enter takes the script's own directory as the set directory
 echo   (S1). A typed directory is a set directory if it holds the custody
@@ -1132,16 +1134,17 @@ echo   raw evidence (S4, a first copy). The history or the records directory
 echo   makes a directory a set; a copy of this script alone doesn't, unless it
 echo   lies beside one evidence directory and nothing else.
 echo Destination: an existing directory. The set directory is, by the first
-echo   rule that fits: the directory, if it holds custody files (D1); its
-echo   parent, if the directory has the evidence directory's name and the
-echo   parent holds custody files or nothing else (D2); the directory, if it
-echo   is empty or holds only a directory with the evidence directory's name
-echo   (D3); otherwise a directory in it named after the set (D4). A set
-echo   directory holding custody files is a rerun or update (confirmed);
-echo   otherwise it must hold nothing but an empty evidence directory. Any other
-echo   directory inside a set or the source, the source's set directory under
-echo   another path, and a link or a mounted volume as the evidence directory
-echo   aren't taken: the run says why, before anything is copied.
+echo   rule that fits: the directory, if it holds the history or the records
+echo   directory (D1); its parent, if the directory has the evidence directory's
+echo   name and the parent holds either of the two or nothing else (D2); the
+echo   directory, if it is empty or holds only a directory with the evidence
+echo   directory's name (D3); otherwise a directory in it named after the set
+echo   (D4). A set directory holding either of the two is a rerun or update
+echo   (confirmed); otherwise, copies of this script aside, it must hold nothing
+echo   but an empty evidence directory. Any other directory inside a set or the
+echo   source, the source's set directory under another path, and a link or a
+echo   mounted volume as the evidence directory aren't taken: the run says why,
+echo   before anything is copied.
 echo   A drive letter mapped to a share is a network share: times are
 echo   compared to 2 s, and the log header names the share.
 echo.
@@ -1191,7 +1194,7 @@ echo                          10,000 small files: 1 s +16 %%, 5 s +9 %%, 10 s th
 echo                          same as 5 s. No effect with the plain output.
 echo   /no-update-check       no request to github.com for the latest release
 echo                          (the header says so); not with /update
-echo   A refused path stops the run before anything is written (exit 1). A
+echo   A refused path stops the run before anything is copied (exit 1). A
 echo   question without /yes-to-all is asked at the console as usual. Quote
 echo   each path. The shell expands a %%name%% of a defined variable in it
 echo   before this script runs; from another batch file start this one
@@ -2726,6 +2729,7 @@ call :holds_script_copy destination_candidate_with_backslash && goto identify_de
 set "inspect_directory_with_backslash=%destination_parent_with_backslash%"
 call :inspect_set_directory
 if defined inspect_unreadable call :refuse_unlistable_directory "D2: the directory above" || exit /b 1
+call :refuse_leftover_probe_file "D2: the directory above" || exit /b 1
 if "%inspect_evidence_count%%inspect_unexpected_count%"=="10" goto identify_destination_set_rule_d2
 
 rem D3: the destination is empty, or holds only a directory with the evidence
@@ -2737,6 +2741,7 @@ set "destination_layout_rule=D3: the directory is empty or holds only a director
 set "inspect_directory_with_backslash=%destination_candidate_with_backslash%"
 call :inspect_set_directory
 if defined inspect_unreadable call :refuse_unlistable_directory "D3: the directory" || exit /b 1
+call :refuse_leftover_probe_file "D3: the directory" || exit /b 1
 if "%inspect_evidence_count%%inspect_unexpected_count%"=="00" goto identify_destination_set_state
 set "destination_child_with_backslash=%destination_candidate_with_backslash%%evidence_directory_name%\"
 if "%inspect_evidence_count%%inspect_unexpected_count%"=="10" if /i "%inspect_evidence_name%"=="%evidence_directory_name%" (
@@ -2971,6 +2976,19 @@ for /f "usebackq eol=/ delims=" %%E in ("%temp_directory_listing%") do if not de
     call :inspect_set_directory_entry
 )
 exit /b 0
+
+:refuse_leftover_probe_file  leadText
+rem Caller's scope (rules D2 and D3, after :inspect_set_directory): where the
+rem one unexpected file is a probe file (PROBE_FILE_PREFIX), beside one
+rem directory at most, a run into this directory was closed or killed while
+rem it listed the source, or is still at it. Set identify_problem and exit 1;
+rem otherwise rule D4 would make the set one level deeper than that run's.
+if not "%inspect_unexpected_count%"=="1" exit /b 0
+if %inspect_evidence_count% gtr 1 exit /b 0
+set "probe_file_names=%PROBE_FILE_PREFIX%*"
+call :name_matches_list inspect_unexpected_name probe_file_names || exit /b 0
+set "identify_problem=%~1 holds another run's probe file (the run was closed, or is still working): once it has ended, remove %inspect_directory_with_backslash%%inspect_unexpected_name% by hand and give the destination again."
+exit /b 1
 
 :refuse_unlistable_directory  leadText
 rem Caller's scope (the set rules, after :inspect_set_directory left
@@ -5038,12 +5056,13 @@ exit /b 0
 :warn_volume_not_determined  side
 rem The side's path leads through a link (:find_volume_of_directory), so its
 rem volume isn't known (issue 90): what the record then leaves out, and what
-rem isn't checked. A network drive's times are compared to 2 s anyway.
+rem isn't checked. A network drive's times are compared to 2 s anyway. A
+rem check in place copies nothing and compares no times.
 call :copy_variable %~1_volume_problem volume_problem_text
 set "msg=The %~1's volume couldn't be determined (%volume_problem_text%): its label, serial number and file system aren't recorded"
-if "%~1"=="destination" set "msg=%msg%, and files too large for its file system aren't looked for before the copy"
+if "%run_kind%"=="copy" if "%~1"=="destination" set "msg=%msg%, and files too large for its file system aren't looked for before the copy"
 set "msg=%msg%."
-if not defined %~1_network_remote set "msg=%msg% Times are compared exactly unless the other side's file system or a network path calls for 2 s: if this volume is FAT or exFAT, they can differ by up to 2 s and fail the metadata check."
+if "%run_kind%"=="copy" if not defined %~1_network_remote set "msg=%msg% Times are compared exactly unless the other side's file system or a network path calls for 2 s: if this volume is FAT or exFAT, they can differ by up to 2 s and fail the metadata check."
 set "msg=%msg% A path to the directory without a link gives them."
 call :add_warning msg
 set "filesystem_warned_%~1=1"
