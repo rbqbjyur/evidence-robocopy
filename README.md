@@ -58,8 +58,10 @@ times and the prompts twice, and waits are shortened.
   directory, under its own name, into a *set directory*; beside it are the
   *custody files*: the script, the history and the records directory. Nothing
   is ever written into the evidence directory, and a copy never writes to
-  the source (`/check` writes its record into the set it checks and
-  `/relocate` moves a set, each confirmed first). A destination that is
+  the source, unless the destination turns out to be the source or inside
+  it (an empty probe file, and the set directory if the run made it, have
+  then been there: below; `/check` writes its record into the set it checks
+  and `/relocate` moves a set, each confirmed first). A destination that is
   the source's set directory under another path (a mapped drive letter
   and its share, a share under two names, a subst drive) is refused: a
   probe file created in the destination set directory is looked for
@@ -326,7 +328,7 @@ Quote each path; the shell expands a `%name%` of a defined variable in it
 before the script runs, and from another batch file start the script
 without `CALL` (which doubles each `^` and expands `%%` again); from
 PowerShell, quote a path with `&` inside the string. A path the run
-refuses stops it before anything is written (exit 1); a question no option
+refuses stops it before anything is copied (exit 1); a question no option
 answers is asked at the console as usual. `/yes-to-all` says what it does:
 the analyst accepts every question the run may ask, whatever comes up, so
 give it only when you know which questions this run will ask. It never
@@ -392,9 +394,10 @@ records directory decides first, in the directory given, then in its parent;
 where neither has one, a script copy is looked for in the same order.
 
 A set directory that holds more than one directory besides the custody files, or
-anything else unexpected, is refused. A directory that can't be listed (access
-denied, or a device that isn't readable) is refused as well, as source or
-destination: what it holds can't be told.
+anything else unexpected, is refused. A set or a destination that can't be
+listed (access denied, or a device that isn't readable) is refused as well:
+what it holds can't be told. Raw evidence that can't be listed at all stops
+the run before anything is copied.
 
 **Destination: where does the set go?** The destination must be an
 existing directory. Names are compared exactly (ignoring case, as Windows
@@ -531,8 +534,8 @@ continues:
 
 Any of these failing fails the run, and so does anything the check can't
 read: a records directory or run record that can't be listed, a history,
-seal or log that can't be read (each named, with the reason, never taken
-as empty). The same checks run before copying,
+seal or log that can't be read (each named, never taken as empty). The same
+checks run before copying,
 on the set whose history the copy continues, every run record against its
 seal included: anything they find is listed in the header's Warnings, so it
 is seen before the copy starts; the result comes from the check of the
@@ -571,9 +574,9 @@ log stays in `%TEMP%` (header "Log during run") unless that record was
 finished and holds it. A
 destination holding a partial copy without a history or run records is
 refused: delete the partial copy and run again. If the
-run record can't be sealed completely or written at the end, the
-destination gets the history the run continued, unchanged, the files stay
-in `%TEMP%`, and the exit code is FAIL. The run's log
+run record can't be sealed completely or written at the end, the history the
+run continued is written to the destination if it can be, the files stay in
+`%TEMP%`, and the exit code is FAIL. The run's log
 is sealed before that write, so a log left in the TEMP staging directory or
 in a `<UTC>.partial` shows the verification result (e.g. PASS), not the
 failed write; later copies warn about the `.partial`.
@@ -635,7 +638,9 @@ in full, moves the set to the set directory the copy would have used (an
 empty destination directory, or an empty evidence-named directory inside
 one, is removed to make room) and the run is a relocation from there on,
 recorded as `/relocate` records it. Typing the word is the confirmation.
-`/yes-to-all` answers copy.
+`/yes-to-all` answers copy. The move isn't offered where the set directory
+would be a drive root or holds a copy of the script, nor for a set whose
+evidence directory is a link or a mounted volume.
 
 ## Non-forensic mode
 
@@ -731,8 +736,9 @@ are shown under their counts; the plain output lists them all.
   the destination is refused and the file
   (`evidence-robocopy_same-directory-probe_<n>.tmp`) named, for removal
   by hand. A run whose window is closed, or that is stopped with redirected
-  input, while the source is being listed can leave one too; the next copy
-  to that set names it and is refused until it is removed.
+  input, while the source is being listed can leave one too; if nothing else
+  was put there since, the next copy to that set names it and is refused
+  until it is removed.
 - Start without a prompt from a share named by its IP address: Windows
   shows its security warning ("a location outside your local network")
   first; by the server's name it starts at once.
@@ -804,7 +810,10 @@ each documented beside it, so most changes are a new row rather than code:
 
 The record layout, names and history columns are part of the 2.x contract:
 later 2.x versions read every earlier 2.x record and only add information
-as new files in run records; the history's columns never change in 2.x.
+as new files in run records; the history's columns never change in 2.x. One
+exception: `_runs_outside_history.csv`, which 2.0.0 to 2.10.0 wrote when they
+started a lost history again, is no longer read, and the run records it lists
+fail as not in the history.
 
 The script header lists the terms and the conventions for contributors:
 naming, paths with special characters, what goes to the console and what to
