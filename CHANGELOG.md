@@ -5,7 +5,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 2.11.0 - Unreleased
+## 2.11.0 - 2026-12-25
+
+### Known issues
+- A Ctrl+C pressed while the script starts one short program after another
+  (between the last answer and the copy, or in the first second of a run)
+  doesn't always stop the run: seen once, while 2.10.0 was tested. A run
+  that has stopped says STOPPED.
+- When the window is resized on the last frame, the new layout can take up
+  to 10 s, and a `q` pressed meanwhile is lost. Pressed again, it works.
+- A copy that can't place the script in the destination set directory can
+  still end in PASS: a new set then has no copy of the script. A warning
+  and the summary's Script copy line say so. Not new in 2.11.0.
+- On a destination given by a `subst` letter, the free space sometimes can't
+  be read. The copy then goes on without comparing it with the size of the
+  evidence, and a warning says so. If the volume fills up, the run fails.
+  Not new in 2.11.0.
+- A run with the plain output that stops within about 5 s of its start, with
+  github.com not answering, can leave the update check's small files
+  (`evidence-robocopy_update_check_*`) in `%TEMP%`. Not new in 2.11.0.
 
 ### Fixed
 - The history written beside the evidence was read back against a working
@@ -28,11 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   display's environment and its Source and Destination sections laid out for
   the other width. Only the display was affected. In every version since
   2.6.0.
-- Evidence that isn't in a set, copied again into the set made from it when
-  that set had run records but no usable history, could pass: the Run records
-  row said the records matched the history, and nothing said it was gone.
-  Each such run record is now named and fails the run. The evidence was
-  verified against its source as usual. Not new in 2.10.0.
+- Evidence that isn't in a set, copied again into the set made from it,
+  could pass when that set had lost its history and the record of an earlier
+  run: the Run records row said the records left matched the history, and
+  nothing said it was gone. Each run record found without a history is now
+  named and fails the run. The evidence was verified against its source as
+  usual. Not new in 2.10.0.
 - A path that leads to another volume through a junction, a symbolic link or
   a volume mounted at a folder was taken to be on the drive letter's volume:
   the log and the history named that volume's label, serial number and file
