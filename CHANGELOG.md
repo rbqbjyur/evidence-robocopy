@@ -114,10 +114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   symbolic link, as a set could, and can itself be given as one. 2.10.0
   refused both, since file IDs can't be compared through a link. A source that
   is a link or a mounted volume is a warning.
-- A source directory that holds a history or run records is taken as the set
-  directory when its parent holds them too. Until now that was refused, as was
-  any pair where each held some custody file, a script copy included ("Both
-  this directory and the directory above it hold custody files").
+- A source set is refused when the directory above its set directory holds a
+  history or run records: it is part of that set's evidence. Until now a
+  script copy in either directory counted too, and the set could still be
+  given by its evidence directory, so that `/check` wrote its record into the
+  other set's evidence.
 - The live display starts with one page: a box for the source, a box for the
   destination, and the warnings below them as they are found. Until now each
   question had a frame of its own, and the warnings came with the copy. New
@@ -125,7 +126,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - This computer and the source are checked before the destination is asked
     for, so that question comes some seconds later. The destination's
     warnings, the update check's, the time zone's and "No history or reference
-    record" still come after it.
+    record" still come after it. If those first checks warned, they run again
+    after the last answer (some seconds), and the run records what they find
+    then.
   - A question waits while the window is smaller than 80 x 24, with a line
     saying so. A run whose options answer every question doesn't wait.
   - With `/nonforensic`, a source and a destination that overlap are asked for

@@ -888,6 +888,7 @@ if defined display_open call :check_computer_and_source_early
 if "%run_kind%"=="copy" call :ask_destination_set || goto :abort
 if "%run_kind%"=="check" call :confirm_check_in_place || goto :abort
 if "%run_kind%"=="relocate" if not defined relocation_chosen_at_destination call :ask_relocation_target || goto :abort
+call :repeat_early_checks_that_warned
 call :show_check "Reading the set's history ..."
 call :init_run || goto :abort
 call :hash_this_script
@@ -983,6 +984,7 @@ rem on screen only.
 call :confirm_nonforensic || goto :abort
 call :ask_plain_paths || goto :abort
 call :ask_verification || goto :abort
+call :repeat_early_checks_that_warned
 call :show_check "Checking the latest release, the time and the volumes ..."
 call :init_plain_run || goto :abort
 call :hash_this_script
@@ -1132,7 +1134,8 @@ echo   (S1). A typed directory is a set directory if it holds the custody
 echo   files (S2), the set's evidence directory if its parent does (S3), or
 echo   raw evidence (S4, a first copy). The history or the records directory
 echo   makes a directory a set; a copy of this script alone doesn't, unless it
-echo   lies beside one evidence directory and nothing else.
+echo   lies beside one evidence directory and nothing else. A set directory
+echo   whose parent holds either of the two is refused.
 echo Destination: an existing directory. The set directory is, by the first
 echo   rule that fits: the directory, if it holds the history or the records
 echo   directory (D1); its parent, if the directory has the evidence directory's
@@ -2372,6 +2375,7 @@ exit /b 0
 rem S1/S2: the directory holds the custody files: it is the set directory.
 set "source_set_path=%source_given_path%"
 set "source_set_with_backslash=%source_given_with_backslash%"
+call :refuse_set_inside_evidence || exit /b 1
 set "inspect_directory_with_backslash=%source_set_with_backslash%"
 call :inspect_set_directory
 call :check_set_directory_contents source || exit /b 1
@@ -2387,6 +2391,7 @@ rem S3: the directory above holds the custody files: this is its evidence
 rem directory.
 set "source_set_path=%source_parent_path%"
 set "source_set_with_backslash=%source_parent_with_backslash%"
+call :refuse_set_inside_evidence || exit /b 1
 set "inspect_directory_with_backslash=%source_set_with_backslash%"
 call :inspect_set_directory
 call :check_set_directory_contents source || exit /b 1
@@ -2401,6 +2406,18 @@ set "source_with_backslash=%source_given_with_backslash%"
 call :name_directory_for_copy source_set_path set_directory_name
 set "source_set_rule=S3: the directory above holds the custody files: this is its evidence directory"
 exit /b 0
+
+:refuse_set_inside_evidence
+rem Caller's scope (rules S2 and S3, source_set_path set): a set directory
+rem whose parent holds a history or run records is that set's evidence, and
+rem a check would write into it (owner, 2026-12-25). Set identify_problem
+rem and exit 1. A script copy in the parent doesn't count.
+set "normalise_path_input=%source_set_path%\.."
+call :normalise_path || exit /b 0
+if /i "%normalise_path_result%"=="%source_set_path%" exit /b 0
+call :holds_history_or_records normalise_path_with_backslash || exit /b 0
+set "identify_problem=The directory above the set directory, %normalise_path_result%, holds a history or run records: this set is part of that set's evidence. Give that set instead."
+exit /b 1
 
 :check_set_directory_contents  role
 rem Caller's scope, after :inspect_set_directory. A set directory must hold
@@ -4301,8 +4318,20 @@ set "start_page_check_text="
 set "start_page_result_source=%source_set_rule%"
 exit /b 0
 
+:repeat_early_checks_that_warned
+rem (MAIN) After the last answer, where :check_computer_and_source_early
+rem warned: what it warned of may have been put right while a question
+rem waited, and the run records what holds once the questions are answered.
+rem Until the source is known nothing warns, so the list is those checks'.
+if not defined computer_and_source_checked exit /b 0
+if not exist "%temp_warnings%" exit /b 0
+call :forget_computer_and_source_checks
+call :check_computer_and_source_early
+exit /b 0
+
 :forget_computer_and_source_checks
-rem (:ask_plain_paths) The warnings :check_computer_and_source_early found,
+rem (:ask_plain_paths, :repeat_early_checks_that_warned) The warnings
+rem :check_computer_and_source_early found,
 rem with the marks it set for the display's highlights.
 set "computer_and_source_checked="
 del "%temp_warnings%" "%temp_summary_warnings%" "%temp_summary_warnings_wrapped%" >nul 2>&1

@@ -174,9 +174,11 @@ times and the prompts twice, and waits are shortened.
   the destination are typed into two boxes on one page. Once the source is
   given, this computer and the source are checked, which takes some seconds,
   and their warnings are listed below the boxes before the destination is
-  asked for; the destination's join them after it. Any other question comes
-  below the boxes. While the run works, the progress block is always there,
-  under a title naming menard and the version: the RESULT (pending until the
+  asked for; the destination's join them after it. If those first checks
+  warned, they run again after the last answer, and the run records what they
+  find then. Any other question comes below the boxes. While the run works,
+  the progress block is always there, under a title naming menard and the
+  version: the RESULT (pending until the
   verdict), each check of the result block with its status or a
   progress bar with an estimate of the time left (from the average rate
   since that stage began; the hashing bars count bytes, with a fixed share
@@ -394,10 +396,12 @@ records directory decides first, in the directory given, then in its parent;
 where neither has one, a script copy is looked for in the same order.
 
 A set directory that holds more than one directory besides the custody files, or
-anything else unexpected, is refused. A set or a destination that can't be
-listed (access denied, or a device that isn't readable) is refused as well:
-what it holds can't be told. Raw evidence that can't be listed at all stops
-the run before anything is copied.
+anything else unexpected, is refused. So is one whose parent holds a history or
+a records directory: it is part of that set's evidence, and a check would write
+into it. A set or a destination that can't be listed (access denied, or a
+device that isn't readable) is refused as well: what it holds can't be told.
+Raw evidence that can't be listed at all stops the run before anything is
+copied.
 
 **Destination: where does the set go?** The destination must be an
 existing directory. Names are compared exactly (ignoring case, as Windows
